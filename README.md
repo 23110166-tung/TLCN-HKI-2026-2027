@@ -102,8 +102,8 @@ HCMUTE_DocAI_Demo_Package/
 ├── requirements.txt                            # Danh sách thư viện phụ thuộc (Python 3.10/3.11)
 ├── HUONG_DAN_CAI_DAT.md                        # Hướng dẫn cài đặt & sử dụng chi tiết
 ├── Ban_Thao_Tieu_Luan_Chuyen_Nganh_AI_HCMUTE.docx  # Bản thảo báo cáo tiểu luận hoàn chỉnh (Tuần 8)
-├── Slide_Bao_Ve_TLCN_Hoi_Dong.pptx             # Bộ 17 slide bảo vệ trước Hội đồng (kèm 90 lượt HITL thật)
-├── Kich_Ban_Bao_Ve_TLCN_Hoi_Dong.docx          # Kịch bản thuyết trình 15 phút & 12 câu hỏi phản biện
+├── Slide_Bao_Ve_TLCN_Hoi_Dong.pptx             # Bộ 19 slide bảo vệ trước Hội đồng (kèm 90 lượt HITL thật & Slide 16 hậu kiểm v2.7)
+├── Kich_Ban_Bao_Ve_TLCN_Hoi_Dong.docx          # Kịch bản thuyết trình 15 phút (đủ 19 slide) & 13 câu hỏi phản biện
 ├── Bao_Cao_Tien_Do_Tuan_*.xlsx                 # Báo cáo tiến độ hàng tuần (Tuần 5–8)
 ├── pipeline/                                   # Mã nguồn xử lý, huấn luyện, thẩm định và đánh giá
 │   ├── document_scanner.py                     # Tiền xử lý nắn phẳng phối cảnh & Magic Color
