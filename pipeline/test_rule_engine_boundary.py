@@ -1049,6 +1049,13 @@ def build_boundary_test_suite():
         "note": "Chuẩn mực 100% bảng điểm cổng đào tạo."
     })
 
+    # Đồng bộ Option A (v2.7): bổ sung phone hợp lệ cho các ca chuẩn T05_BAO_LUU (phôi T05 có in ô SĐT)
+    # để khớp luật R34 mà không thay đổi bất kỳ kịch bản kiểm thử biên điểm số / tên trường nào.
+    for _tc in tests:
+        if _tc.get("form_type") == "T05_BAO_LUU" and _tc.get("should_be_valid"):
+            _ents = _tc.get("input", {}).get("entities", {})
+            if "phone" not in _ents:
+                _ents["phone"] = "0901234567"
     return tests
 
 

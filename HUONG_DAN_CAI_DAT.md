@@ -1,136 +1,101 @@
-# 🚀 HƯỚNG DẪN CÀI ĐẶT & CHẠY DỰ ÁN HCMUTE DOCAI TRÊN MÁY MỚI
+# HƯỚNG DẪN CÀI ĐẶT VÀ KHỞI CHẠY HỆ THỐNG HCMUTE DOCAI
 
-Tài liệu này hướng dẫn chi tiết các bước để thành viên trong nhóm (hoặc người kiểm thử) có thể cài đặt và khởi chạy dự án **HCMUTE DocAI** trên một máy tính hoàn toàn mới một cách nhanh chóng và không gặp lỗi.
+Tài liệu này hướng dẫn chi tiết cách cài đặt, khởi chạy và kiểm thử hệ thống **HCMUTE DocAI** (Tiểu luận chuyên ngành AI — HKI 2026–2027) trên máy tính mới một cách nhanh chóng và độc lập cục bộ (không cần kết nối mạng khi suy luận).
 
 ---
 
-## 📌 1. YÊU CẦU HỆ THỐNG & PHẦN CỨNG
+## 1. Yêu cầu hệ thống và phần cứng
 
-- **Hệ điều hành:** Windows 10/11 (Khuyến nghị 64-bit), Ubuntu Linux hoặc macOS.
-- **Python:** Phiên bản **`Python 3.10`** hoặc **`Python 3.11`** *(Lưu ý: Khi cài đặt Python trên Windows, nhớ tích chọn ô `"Add Python to PATH"`)*.
+- **Hệ điều hành:** Windows 10/11 (khuyến nghị 64-bit), Ubuntu Linux hoặc macOS.
+- **Python:** Phiên bản **`Python 3.10`** hoặc **`Python 3.11`** *(khi cài đặt trên Windows, nhớ tích chọn `"Add Python to PATH"`)*.
 - **Phần cứng:**
-  - **CPU:** Mọi máy tính văn phòng phổ thông (Core i3/i5/i7, AMD Ryzen) đều chạy rất mượt nhờ **ONNX Runtime** (độ trễ xử lý ~200ms).
-  - **RAM:** Tối thiểu 8GB RAM (khuyến nghị 16GB).
-  - **GPU (Không bắt buộc):** Nếu máy có card đồ họa NVIDIA (GTX/RTX) có thể bật `cuda:0` để đạt tốc độ xử lý thời gian thực (93.7 FPS).
+  - **CPU:** Mọi máy tính văn phòng phổ thông (Intel Core i3/i5/i7, AMD Ryzen). Nhờ **ONNX Runtime**, riêng tầng YOLOv11n chạy nhanh hơn `1.22×` (`1280px`) đến `2.47×` (`640px`) trên CPU; thời gian xử lý toàn quy trình End-to-End (gồm tiền xử lý + YOLO + VietOCR nhiều dòng + Rule Engine) trung bình `28–80 giây/hồ sơ` tùy số dòng môn học.
+  - **RAM:** Tối thiểu 8 GB RAM (khuyến nghị 16 GB).
+  - **GPU (khuyến nghị để demo nhanh):** Card đồ họa NVIDIA hỗ trợ CUDA (ví dụ RTX 3050 Ti trở lên) giúp rút ngắn độ trễ toàn quy trình xuống còn **`8–16 giây/hồ sơ`**.
 
 ---
 
-## ⚡ 2. CÁCH KHỞI CHẠY (CHỌN 1 TRONG 2 CÁCH)
+## 2. Cách khởi chạy (chọn 1 trong 2 cách)
 
-### 🌟 CÁCH 1: Dùng File Tự Động (Khuyên dùng cho thành viên nhóm)
-Nếu bạn nhận được toàn bộ thư mục dự án `TLCN/` (đã bao gồm các thư mục trọng số):
+### Cách 1: Khởi chạy 1-click trên Windows (khuyên dùng)
+Sau khi giải nén gói `HCMUTE_DocAI_Demo_Package.zip`:
 
-1. Mở thư mục dự án `TLCN/`.
-2. **Nhấp đúp chuột vào file `run_app.bat`**.
-3. Hệ thống sẽ tự động:
-   - Tạo môi trường ảo `venv` cô lập (tránh xung đột thư viện với máy).
-   - Tự động cài đặt đầy đủ các thư viện từ `requirements.txt`.
-   - Khởi động Streamlit và tự động mở trình duyệt web tại địa chỉ: `http://localhost:8501`.
+1. Mở thư mục `HCMUTE_DocAI_Demo_Package/`.
+2. Nhấp đúp chuột vào **`run_app.bat`** để mở ứng dụng Web thẩm định chính (`http://localhost:8501`).
+   - Lần chạy đầu tiên, script tự động tạo môi trường ảo `venv`, cài đặt các thư viện trong `requirements.txt` và mở trình duyệt web.
+3. *(Tùy chọn)* Nhấp đúp vào **`run_hitl_timer.bat`** nếu muốn khởi chạy công cụ bấm giờ & ghi log thực nghiệm HITL 5 giai đoạn (`http://localhost:8502`).
 
----
+### Cách 2: Cài đặt thủ công qua dòng lệnh
 
-### 🛠️ CÁCH 2: Cài Đặt Thủ Công Qua Dòng Lệnh (Command Line)
-
-#### Bước 2.1: Mở Terminal tại thư mục dự án
-Mở **PowerShell** hoặc **Command Prompt** (cmd) tại thư mục `TLCN`:
 ```bash
-cd path/to/TLCN
-```
+# Bước 1: Di chuyển vào thư mục dự án
+cd path/to/HCMUTE_DocAI_Demo_Package
 
-#### Bước 2.2: Khởi tạo và kích hoạt môi trường ảo (Khuyến nghị)
-```bash
-# Tạo môi trường ảo
+# Bước 2: Tạo và kích hoạt môi trường ảo
 python -m venv venv
-
-# Kích hoạt môi trường ảo trên Windows
 venv\Scripts\activate
+# (Linux/macOS: source venv/bin/activate)
 
-# (Nếu dùng Linux / macOS: source venv/bin/activate)
-```
-
-#### Bước 2.3: Cài đặt các thư viện phụ thuộc
-```bash
+# Bước 3: Cài đặt thư viện
 python -m pip install --upgrade pip
 pip install -r requirements.txt
+
+# (Nếu máy có GPU NVIDIA CUDA 12.1 và muốn chạy tăng tốc GPU)
+# pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
+
+# Bước 4: Khởi chạy ứng dụng Web chính
+streamlit run app.py --server.port=8501
 ```
 
-> **Ghi chú về PyTorch:**
-> - Mặc định `requirements.txt` sẽ cài đặt bản PyTorch phù hợp.
-> - Nếu máy bạn có card rời NVIDIA và muốn chạy bằng CUDA 12.1:
->   ```bash
->   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
->   ```
+### Kiểm tra cấu trúc trọng số mô hình bắt buộc
+Đảm bảo thư mục cài đặt có đủ các tệp trọng số sau (đã được đóng gói sẵn trong `HCMUTE_DocAI_Demo_Package.zip`):
 
-#### Bước 2.4: Kiểm tra cấu trúc trọng số mô hình
-Do GitHub giới hạn kích thước file tải lên (tối đa 100MB), file trọng số VietOCR (145MB) không thể đẩy trực tiếp lên Git. Hãy đảm bảo thư mục của bạn có đủ các file sau:
-
-```
-TLCN/
+```text
+HCMUTE_DocAI_Demo_Package/
 ├── HCMUTE_VietOCR_Finetuned_Artifacts/
 │   └── vietocr_hcmute_finetuned.pth          (~145 MB)
 ├── HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2/
-│   ├── yolo11_domain_adapted_best.pt          (~6 MB)
-│   ├── yolo11_domain_adapted_best.onnx        (~10 MB)
-│   └── yolo_pytorch_vs_onnx_benchmark.csv
-├── sample/                                    (Chứa các ảnh test mẫu)
-├── pipeline/
+│   ├── yolo11_domain_adapted_best.pt         (~5.3 MB)
+│   ├── yolo11_domain_adapted_best.onnx       (~10.0 MB)
+│   └── *.csv, *.png                          (Số liệu & biểu đồ thực nghiệm)
+├── demo_samples/                             (7 tệp mẫu Live Demo Hội đồng sẵn sàng 1-click)
+├── final_blind_test_30_frozen_v2/clean_scans/(30 hồ sơ mù BTEST_001–030 đủ T01–T10)
+├── final_blind_test_30/clean_scans/          (30 hồ sơ FTEST_001–030 cho app & HITL timer)
+├── dataset_yolo_transcripts/images/test/     (5 bảng điểm cổng đào tạo gồm transcript_sample_046.png)
+├── sample/                                   (Biểu mẫu DOCX gốc & ảnh mẫu)
+├── dataset_yolo_domain_adaptation/           (17 ảnh camera kiểm thử độc lập)
+├── pipeline/                                 (Mã nguồn xử lý & kiểm thử)
 ├── app.py
+├── hitl_timer_app.py
 ├── requirements.txt
-└── run_app.bat
+├── run_app.bat
+└── run_hitl_timer.bat
 ```
-*(Nếu bạn clone từ GitHub mà thiếu file `vietocr_hcmute_finetuned.pth`, hãy copy file này từ máy của bạn Tùng hoặc tải từ link Google Drive nhóm).*
-
-#### Bước 2.5: Khởi chạy ứng dụng Web
-```bash
-streamlit run app.py
-```
-Ứng dụng sẽ khởi chạy tại: `http://localhost:8501`.
 
 ---
 
-## 🎯 3. HƯỚNG DẪN TEST CÁC TÍNH NĂNG CHÍNH TRÊN GIAO DIỆN
+## 3. Hướng dẫn kiểm thử nhanh các chức năng chính
 
-1. **Chọn mẫu tài liệu kiểm thử:**
-   - Ở thanh menu bên trái (Sidebar), mục **Nguồn Dữ liệu Kiểm thử**, chọn **"Chọn mẫu kiểm thử thực tế có sẵn"**.
-   - Chọn ảnh chụp smartphone: `REAL_005_IMG_2535.jpg` hoặc `REAL_009_IMG_2539.jpg` (ảnh chụp điện thoại thực tế).
-   - Hoặc bạn có thể chuyển sang chế độ **"Tải ảnh từ máy tính (Upload)"** để tải ảnh bất kỳ.
-2. **Thử nghiệm chuyển đổi Engine (PyTorch vs ONNX Runtime):**
-   - Gạt toggle **⚡ Kích hoạt ONNX Runtime (.onnx)** trên Sidebar.
-   - Quan sát thời gian suy luận (`pipeline_latency_ms`) giảm đáng kể so với PyTorch Native.
-3. **Thử nghiệm tiền xử lý nắn góc (Auto Doc Scanner):**
-   - Bật toggle **✨ Tự động Quét & Nắn phẳng (Auto Doc Scanner)** để quan sát thuật toán nắn phẳng phối cảnh trước khi đưa vào nhận dạng.
-4. **Cơ chế Hiệu chỉnh HITL (Human-in-the-Loop):**
-   - Nhấn nút **"🚀 BẮT ĐẦU PHÂN TÍCH & THẨM ĐỊNH"**.
-   - Xem kết quả trích xuất thực thể, bảng điểm và phán quyết của **Rule Engine**.
-   - Khi có ô thông tin cần sửa (ví dụ mã môn, điểm, số điện thoại), chỉnh sửa trực tiếp trên giao diện -> Rule Engine sẽ lập tức tái thẩm định tự động theo thời gian thực.
-5. **Xem đối chứng thực nghiệm (Tab 4):**
-   - Chuyển sang **Tab 4: 📊 Báo cáo Thẩm định & Đối chứng Thực nghiệm** để xem:
-     - Biểu đồ và bảng so sánh mAP@0.5 giữa mô hình Baseline (6.84%) và Thích nghi miền (34.72%).
-     - Độ chính xác trích xuất từng trường nghiệp vụ (mã môn 88.1%, điểm 83.3%, ngày thi 82.4%, v.v.).
-     - Hiệu quả HITL: Tiết kiệm **78.5% thời gian** (từ 240s xuống 45s) và nâng độ chính xác thẩm định lên **100%**.
-     - Bảng đối chứng thông lượng và độ trễ suy luận giữa PyTorch và ONNX.
+1. **Khuyến nghị chất lượng đầu vào chuẩn (Deployment Scope):**
+   - Với **đơn học vụ giấy (`T01`–`T09`)**: khuyến nghị quét bằng máy scan văn phòng hoặc ứng dụng **CamScanner / Adobe Scan** trước khi tải lên.
+   - Với **bảng điểm học tập (`T10`)**: khuyến nghị nộp trực tiếp tệp PDF hoặc ảnh chụp xuất từ cổng thông tin đào tạo sinh viên.
+2. **Thử nghiệm trên giao diện Web (`app.py`, cổng `8501`):**
+   - **Sidebar:** Chọn ảnh mẫu có sẵn (ví dụ `REAL_005_IMG_2535.jpg`, `REAL_009_IMG_2539.jpg`, `NguyenBachTung_Academic_Transcript.jpg`) hoặc tải lên tệp ảnh/PDF từ máy tính.
+   - **Tùy chọn suy luận:** Bật/tắt **ONNX Runtime (`.onnx`)** và **Auto Document Scanner** (khuyên bật khi đầu vào là ảnh chụp điện thoại bị nghiêng hoặc có bóng đổ).
+   - **Tab 1 & Tab 2 (Thẩm định & Hậu kiểm HITL):** Nhấn chạy phân tích để xem khung phát hiện bố cục, dấu hiệu chữ ký/mộc đỏ, bảng học phần và phán quyết `VALID / WARNING / INVALID`. Khi chỉnh sửa trực tiếp bất kỳ ô dữ liệu nào trên bảng HITL, **Academic Rule Engine** lập tức tái thẩm định theo thời gian thực.
+   - **Tab 3 (Tra cứu CTĐT & Quy chế):** Xem danh mục mã học phần và 5 nhóm luật thẩm định (`R1x`–`R5x`), bao gồm nguyên tắc xử lý tên trường lịch sử theo mốc `01/01/2026`.
+   - **Tab 4 (Báo cáo thực nghiệm):** Xem trực quan các bảng số liệu đã kiểm chứng (RQ1–RQ5, kiểm thử mù 3 tầng, benchmark ONNX/End-to-End và kết quả thực nghiệm HITL).
+3. **Chạy kiểm thử tự động bộ 60 ca biên Rule Engine (không cần GPU):**
+   ```bash
+   python pipeline/test_rule_engine_boundary.py
+   ```
+   Kết quả kỳ vọng: `60/60 (100.00%)`, `FAR = 0.00%`, `FRR = 0.00%`.
 
 ---
 
-## ❓ 4. XỬ LÝ SỰ CỐ THƯỜNG GẶP (FAQ & TROUBLESHOOTING)
+## 4. Xử lý sự cố thường gặp (Troubleshooting)
 
-### Q1: Bị lỗi `Port 8501 is already in use`?
-- **Nguyên nhân:** Có một phiên bản Streamlit khác đang chạy ngầm trên cổng 8501.
-- **Khắc phục:** Mở terminal và chỉ định cổng khác:
-  ```bash
-  streamlit run app.py --server.port=8502
-  ```
-
-### Q2: Bị lỗi `NameError: name 'time' is not defined`?
-- **Khắc phục:** Nhấn phím **F5** (hoặc `Ctrl + R`) trên trình duyệt để nạp lại mã nguồn mới nhất.
-
-### Q3: Bị lỗi `AttributeError: module 'numpy' has no attribute ...`?
-- **Nguyên nhân:** Phiên bản NumPy 2.x mới phát hành không tương thích ngược với PyTorch 2.x hoặc VietOCR.
-- **Khắc phục:** Ép cài đặt NumPy phiên bản 1.x:
-  ```bash
-  pip install "numpy<2.0.0"
-  ```
-
-### Q4: Máy không có card màn hình rời NVIDIA có chạy được không?
-- **Hoàn toàn chạy tốt!** Ở mục **Thiết bị** trên thanh Sidebar, chọn **`cpu`** và bật toggle **⚡ Kích hoạt ONNX Runtime (.onnx)**. Mô hình ONNX đã được tối ưu hóa đồ thị tĩnh đặc biệt để chạy cực nhanh trên mọi CPU văn phòng.
-
+- **Lỗi `Port 8501 is already in use`:** Chạy với cổng khác: `streamlit run app.py --server.port=8503`.
+- **Lỗi `AttributeError: module 'numpy' has no attribute ...`:** Do xung đột NumPy 2.x với PyTorch/VietOCR. Khắc phục: `pip install "numpy<2.0.0"`.
+- **Máy không có GPU NVIDIA:** Chuyển mục **Thiết bị** trên Sidebar sang `cpu` và bật **ONNX Runtime (`.onnx`)**. Hệ thống vẫn giữ độ trung thực hộp biên `100.0%` (`Mean IoU = 1.000`) và cho kết quả phán quyết đồng nhất hoàn toàn với PyTorch.
+- **Cảnh báo trên ảnh chụp quá tối / mất góc:** Quét lại trang đơn bằng ứng dụng CamScanner ở chế độ `Magic Color` hoặc bật tùy chọn **Auto Document Scanner** trên thanh bên trước khi phân tích.

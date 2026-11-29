@@ -175,7 +175,7 @@ st.markdown(f"""
 # 2. KHỞI TẠO VÀ CACHE MÔ HÌNH HỌC SÂU (YOLOV11 + VIETOCR)
 # =====================================================================
 @st.cache_resource(show_spinner=False)
-def get_inference_engine(yolo_weight_path, conf_threshold, device, engine_version="v2.3_kb_grounding_tilt_signatures"):
+def get_inference_engine(yolo_weight_path, conf_threshold, device, engine_version="v2.7_r34_full_and_scanner_guard"):
     """Nạp mô hình 1 lần duy nhất vào bộ nhớ RAM/VRAM để tăng tốc suy luận."""
     engine = DocumentLayoutAndOCR(
         yolo_model_path=yolo_weight_path,
@@ -236,14 +236,24 @@ with st.sidebar:
             chosen_yolo_path = onnx_candidate
         elif os.path.exists(DOMAIN_ADAPTED_V2_ONNX_WEIGHTS):
             chosen_yolo_path = DOMAIN_ADAPTED_V2_ONNX_WEIGHTS
-        st.caption("🚀 **Engine:** `ONNX Runtime 1.20.2 (.onnx)` | Tối ưu hóa đồ thị suy luận")
+        try:
+            import onnxruntime as _ort
+            _ort_ver = _ort.__version__
+        except Exception:
+            _ort_ver = "N/A"
+        st.caption(f"🚀 **Engine:** `ONNX Runtime {_ort_ver} (.onnx)` | Tối ưu hóa đồ thị suy luận")
     else:
-        st.caption("🔥 **Engine:** `PyTorch Native 2.5.1 (.pt)` | Mô hình dynamic tensor gốc")
+        try:
+            import torch as _t_ver
+            _pt_ver = _t_ver.__version__.split("+")[0]
+        except Exception:
+            _pt_ver = "N/A"
+        st.caption(f"🔥 **Engine:** `PyTorch Native {_pt_ver} (.pt)` | Mô hình dynamic tensor gốc")
 
     # 2. Ngưỡng tin cậy (Confidence)
     col_c1, col_c2 = st.columns(2)
     with col_c1:
-        conf_thresh = st.slider("Ngưỡng IoU/Conf:", min_value=0.15, max_value=0.85, value=0.35, step=0.05)
+        conf_thresh = st.slider("Ngưỡng tin cậy (Confidence):", min_value=0.15, max_value=0.85, value=0.35, step=0.05)
     with col_c2:
         try:
             import torch as _torch
@@ -271,17 +281,115 @@ with st.sidebar:
     uploaded_image_file = None
 
     if input_mode == "Chọn mẫu kiểm thử thực tế có sẵn":
+        def _load_manifest_type_map(manifest_path):
+            tmap = {}
+            if os.path.exists(manifest_path):
+                try:
+                    with open(manifest_path, "r", encoding="utf-8") as mf:
+                        mdata = json.load(mf)
+                    for item in mdata.get("samples", []):
+                        sid = str(item.get("sample_id", "")).strip()
+                        tid = str(item.get("type_id", "")).strip()
+                        if sid and tid:
+                            tmap[sid] = tid
+                except Exception:
+                    pass
+            return tmap
+
+        demo_dir = os.path.join(BASE_DIR, "demo_samples")
+        btest_clean_dir = os.path.join(BASE_DIR, "final_blind_test_30_frozen_v2", "clean_scans")
+        ftest_clean_dir = os.path.join(BASE_DIR, "final_blind_test_30", "clean_scans")
+        btest_tmap = _load_manifest_type_map(os.path.join(BASE_DIR, "final_blind_test_30_frozen_v2", "final_test_manifest.json"))
+        ftest_tmap = _load_manifest_type_map(os.path.join(BASE_DIR, "final_blind_test_30", "final_test_manifest.json"))
+        all_tmap = {**ftest_tmap, **btest_tmap}
+
+        cat_options = []
+        if os.path.exists(demo_dir) and (glob.glob(os.path.join(demo_dir, "*.png")) or glob.glob(os.path.join(demo_dir, "*.jpg"))):
+            cat_options.append("🎯 Hồ sơ Demo Bảo vệ Hội đồng (demo_samples)")
+        if os.path.exists(btest_clean_dir) and glob.glob(os.path.join(btest_clean_dir, "*.png")):
+            cat_options.append("🧪 Tập kiểm thử mù độc lập v2 (30 hồ sơ BTEST_001–030)")
+        if os.path.exists(ftest_clean_dir) and glob.glob(os.path.join(ftest_clean_dir, "*.png")):
+            cat_options.append("🧪 Tập kiểm thử 30 hồ sơ FTEST_001–030 (Bản sạch)")
+        cat_options.extend([
+            "📄 Ảnh quét Scan sạch (Đầy đủ 10 nhóm T01–T10 & Bảng điểm)",
+            "📱 Ảnh chụp Camera thực tế (Smartphone - 17 ảnh test)",
+        ])
+
         sample_category = st.selectbox(
-            "Nhóm mẫu biểu mẫu (Ưu tiên bản quét Scan sạch):",
-            [
-                "Ảnh quét Scan sạch (Đầy đủ 10 nhóm T01–T10 & Bảng điểm)",
-                "Ảnh chụp Camera thực tế (Smartphone - 17 ảnh test)",
-            ],
+            "Nhóm mẫu biểu mẫu (Ưu tiên Demo & Bản quét Scan sạch):",
+            cat_options,
             index=0,
         )
 
-        if "Scan sạch" in sample_category:
+        GROUP_FILTERS = {
+            "Tất cả (10 nhóm T01–T10)": None,
+            "T01 - Điểm I": ("diem_i", "T01_DIEM_I"),
+            "T02 - Học 2 CTĐT": ("hoc2ctdt", "T02_HOC_2CTDT"),
+            "T03 - Chuyển hệ": ("chuyen_he", "T03_CHUYEN_HE"),
+            "T04 - Chuyển điểm (2018)": ("chuyen_diem_2018", "T04_CHUYEN_DIEM"),
+            "T05 - Bảo lưu": ("bao_luu", "T05_BAO_LUU"),
+            "T06 - Bản sao sổ gốc": ("ban_sao", "T06_BAN_SAO_SO_GOC"),
+            "T07 - Chuyển điểm NN": ("chuyen_diem_nn", "T07_CHUYEN_DIEM_NN"),
+            "T08 - Học môn thay thế": ("thay_the_mon", "T08_THAY_THE_MON"),
+            "T09 - Miễn thi": ("mien_thi", "T09_MIEN_THI"),
+            "T10 - Bảng điểm Portal": ("transcript", "Academic_Transcript", "T10_BANG_DIEM"),
+        }
+
+        def _match_group(filepath, prefixes):
+            if not prefixes:
+                return True
+            bn = os.path.basename(filepath)
+            stem = os.path.splitext(bn)[0]
+            tid = all_tmap.get(stem, "")
+            return any((p.lower() in bn.lower()) or (tid and p.lower() == tid.lower()) for p in prefixes)
+
+        if "Demo Bảo vệ" in sample_category:
+            demo_files = sorted(
+                glob.glob(os.path.join(demo_dir, "*.png")) + glob.glob(os.path.join(demo_dir, "*.jpg"))
+            )
+            DEMO_LABELS = {
+                "BTEST_002.png": "BTEST_002.png — T01 Đơn điểm I (Hợp lệ - VALID)",
+                "BTEST_025.png": "BTEST_025.png — T09 Đơn miễn thi (Hợp lệ - VALID)",
+                "BTEST_020.png": "BTEST_020.png — T07 Gài lỗi MSSV 7 số (Chặn INVALID)",
+                "FTEST_021.png": "FTEST_021.png — T07 Gài lỗi MSSV 7 số bản sạch (Chặn INVALID)",
+                "FTEST_021_IMG_3008.jpg": "FTEST_021_IMG_3008.jpg — T07 Ảnh chụp giấy thật (MANUAL bỏ sót 2/2)",
+                "BTEST_028.png": "BTEST_028.png — T10 Bảng điểm 18 môn (VALID)",
+                "transcript_sample_046.png": "transcript_sample_046.png — T10 Bảng điểm Portal 35 môn (VALID)",
+            }
+            sample_map = {DEMO_LABELS.get(os.path.basename(f), os.path.basename(f)): f for f in demo_files}
+            if sample_map:
+                chosen_sample_name = st.selectbox(
+                    f"Chọn kịch bản Demo ({len(sample_map)} tệp sẵn sàng):",
+                    list(sample_map.keys()),
+                    index=0,
+                )
+                sample_image_path = sample_map[chosen_sample_name]
+        elif "BTEST_001–030" in sample_category or "FTEST_001–030" in sample_category:
+            target_dir = btest_clean_dir if "BTEST" in sample_category else ftest_clean_dir
+            tag_label = "BTEST" if "BTEST" in sample_category else "FTEST"
+            blind_files = sorted(glob.glob(os.path.join(target_dir, "*.png")))
+            chosen_group = st.selectbox("Lọc theo nhóm biểu mẫu:", list(GROUP_FILTERS.keys()), index=0)
+            filtered_files = [f for f in blind_files if _match_group(f, GROUP_FILTERS[chosen_group])]
+            sample_map = {}
+            for f in filtered_files:
+                bn = os.path.basename(f)
+                tid = all_tmap.get(os.path.splitext(bn)[0], "")
+                lbl = f"{bn} ({tid})" if tid else bn
+                sample_map[lbl] = f
+            if sample_map:
+                chosen_sample_name = st.selectbox(
+                    f"Chọn hồ sơ độc lập ({len(sample_map)} mẫu {tag_label}):",
+                    list(sample_map.keys()),
+                    index=0,
+                )
+                sample_image_path = sample_map[chosen_sample_name]
+            else:
+                st.warning("Không có mẫu nào khớp nhóm đã chọn.")
+        elif "Scan sạch" in sample_category:
             clean_forms = sorted(glob.glob(os.path.join(BASE_DIR, "dataset_yolo", "images", "test", "*.*")))
+            if not clean_forms and os.path.exists(btest_clean_dir):
+                # Trong gói đóng gói di động (Demo Package), dùng bộ 30 bản sạch BTEST phủ đủ T01–T10
+                clean_forms = sorted(glob.glob(os.path.join(btest_clean_dir, "*.png")))
             clean_transcripts = sorted(glob.glob(os.path.join(BASE_DIR, "dataset_yolo_transcripts", "images", "test", "*.*")))
             portal_sample = os.path.join(BASE_DIR, "sample", "NguyenBachTung_Academic_Transcript.jpg")
             syn_files = clean_forms + clean_transcripts
@@ -292,29 +400,14 @@ with st.sidebar:
                 syn_files = sorted(glob.glob(os.path.join(test_syn_dir, "*.jpg")) + glob.glob(os.path.join(test_syn_dir, "*.png")))
 
             if syn_files:
-                GROUP_FILTERS = {
-                    "Tất cả (10 nhóm T01–T10)": None,
-                    "T01 - Điểm I": ("diem_i",),
-                    "T02 - Học 2 CTĐT": ("hoc2ctdt",),
-                    "T03 - Chuyển hệ": ("chuyen_he",),
-                    "T04 - Chuyển điểm (2018)": ("chuyen_diem_2018",),
-                    "T05 - Bảo lưu": ("bao_luu",),
-                    "T06 - Bản sao sổ gốc": ("ban_sao",),
-                    "T07 - Chuyển điểm NN": ("chuyen_diem_nn",),
-                    "T08 - Học môn thay thế": ("thay_the_mon",),
-                    "T09 - Miễn thi": ("mien_thi",),
-                    "T10 - Bảng điểm Portal": ("transcript", "Academic_Transcript"),
-                }
                 chosen_group = st.selectbox("Lọc theo nhóm biểu mẫu:", list(GROUP_FILTERS.keys()), index=0)
-                prefixes = GROUP_FILTERS[chosen_group]
-                if prefixes:
-                    filtered_files = [
-                        f for f in syn_files
-                        if any(p.lower() in os.path.basename(f).lower() for p in prefixes)
-                    ]
-                else:
-                    filtered_files = syn_files
-                sample_map = {os.path.basename(f): f for f in filtered_files}
+                filtered_files = [f for f in syn_files if _match_group(f, GROUP_FILTERS[chosen_group])]
+                sample_map = {}
+                for f in filtered_files:
+                    bn = os.path.basename(f)
+                    tid = all_tmap.get(os.path.splitext(bn)[0], "")
+                    lbl = f"{bn} ({tid})" if tid else bn
+                    sample_map[lbl] = f
                 if sample_map:
                     chosen_sample_name = st.selectbox(
                         f"Chọn bản scan sạch ({len(sample_map)} mẫu):",
@@ -350,13 +443,42 @@ with st.sidebar:
         )
 
     st.markdown("---")
-    st.markdown("### 🔬 Tiền Xử Lý Ảnh (Thử nghiệm)")
+    st.markdown("### 🔬 Tiền Xử Lý Ảnh (CamScanner Offline)")
     enable_auto_scanner = st.toggle(
-        "✨ Tự động Quét & Nắn phẳng (Auto Doc Scanner)",
+        "✨ Tự động Quét & Nắn phẳng (CamScanner Magic Color Offline)",
         value=False,
-        help="Thử nghiệm tiền xử lý: Tự động phát hiện 4 góc tài liệu, nắn phẳng phối cảnh góc nghiêng và khử bóng đổ camera để biến ảnh điện thoại thành bản scan sạch trước khi nhận dạng."
+        help="Tự động tìm 4 góc tờ giấy A4 trên nền bàn (LAB + Canny), nắn phẳng phối cảnh, khử bóng đổ và tăng tương phản kiểu CamScanner Magic Color (chạy 100% offline bằng OpenCV)."
     )
     st.info("💡 **Gợi ý kiểm thử:** Hãy chọn các mẫu ảnh camera có góc nghiêng hoặc bóng đổ để quan sát năng lực thích nghi miền (Domain Adaptation) của YOLOv11.")
+
+    st.markdown("---")
+    st.markdown("### ⏱️ Đo kiểm HITL Công bằng (Ghi Log Thô)")
+    enable_hitl_logger = st.toggle(
+        "📝 Bật Chế độ Ghi Log Bấm giờ HITL",
+        value=False,
+        help="Tự động ghi nhận đủ 5 công đoạn (tải ảnh, AI suy luận, rà soát mắt, sửa ô, xác nhận) vào hitl_raw_timing_logs.csv."
+    )
+    hitl_participant_id = "P01_Tester1"
+    hitl_session_order = "Session_1"
+    hitl_upload_sec = 3.0
+    if enable_hitl_logger:
+        hitl_participant_id = st.selectbox(
+            "Người tham gia (Participant ID):",
+            ["P01_Tester1", "P02_Tester2", "P03_Tester3", "P04_Tester4"],
+            index=0,
+        )
+        hitl_session_order = st.selectbox(
+            "Phiên đối chứng chéo:",
+            ["Session_1", "Session_2"],
+            index=0,
+        )
+        hitl_upload_sec = st.number_input(
+            "Thời gian chọn/tải ảnh (giây):",
+            min_value=0.5,
+            max_value=60.0,
+            value=3.0,
+            step=0.5,
+        )
 
 
 # =====================================================================
@@ -368,10 +490,12 @@ target_image_pil = None
 target_file_label = ""
 
 if input_mode == "Chọn mẫu kiểm thử thực tế có sẵn" and sample_image_path and os.path.exists(sample_image_path):
-    target_image_pil = Image.open(sample_image_path).convert("RGB")
+    from PIL import ImageOps as _ImageOps
+    target_image_pil = _ImageOps.exif_transpose(Image.open(sample_image_path)).convert("RGB")
     target_file_label = os.path.basename(sample_image_path)
 elif input_mode == "Tải ảnh từ máy tính (Upload)" and uploaded_image_file is not None:
-    target_image_pil = Image.open(uploaded_image_file).convert("RGB")
+    from PIL import ImageOps as _ImageOps
+    target_image_pil = _ImageOps.exif_transpose(Image.open(uploaded_image_file)).convert("RGB")
     target_file_label = uploaded_image_file.name
 
 if target_image_pil is None:
@@ -388,6 +512,21 @@ scan_meta = None
 if enable_auto_scanner:
     from pipeline.document_scanner import default_scanner
     effective_image_pil, scan_meta = default_scanner.scan(target_image_pil)
+else:
+    # Nhắc tự động nếu phát hiện ảnh chụp điện thoại / có nền bàn tối xung quanh mà chưa bật CamScanner Offline
+    _arr_chk = np.array(target_image_pil)
+    _border_mean = float(np.mean(np.concatenate([
+        _arr_chk[:15, :, :].reshape(-1, 3),
+        _arr_chk[-15:, :, :].reshape(-1, 3),
+        _arr_chk[:, :15, :].reshape(-1, 3),
+        _arr_chk[:, -15:, :].reshape(-1, 3),
+    ])))
+    _looks_camera = any(k in target_file_label.lower() for k in ("img_", "real", "photo", "cam")) or (_border_mean < 195.0)
+    if _looks_camera:
+        st.warning(
+            "📸 **Phát hiện ảnh chụp camera / có nền viền bàn:** Công tắc **✨ Tự động Quét & Nắn phẳng (CamScanner Magic Color Offline)** "
+            "ở thanh bên trái đang **TẮT**. Hãy bật công tắc này để cắt nền bàn, nắn phẳng phối cảnh và tránh đọc sót MSSV / chữ ký!"
+        )
 
 # Nút thực hiện nhận dạng & thẩm định
 engine_badge = "⚡ `ONNX Runtime (.onnx)`" if chosen_yolo_path.endswith(".onnx") else "🔥 `PyTorch Native (.pt)`"
@@ -407,6 +546,11 @@ if "last_processed_file" not in st.session_state or st.session_state["last_proce
         res["pipeline_latency_ms"] = t_elapsed
         st.session_state["inference_result"] = res
         st.session_state["last_processed_file"] = proc_key
+        st.session_state["hitl_t_ai_done"] = time.perf_counter()
+        st.session_state["hitl_t_edit_start"] = None
+        st.session_state["hitl_t_edit_done"] = None
+        st.session_state["num_changed_fields"] = 0
+        st.session_state["manual_edited"] = False
 
 result = st.session_state.get("inference_result")
 
@@ -544,6 +688,7 @@ with tab2:
     if st.session_state.get("manual_edited"):
         st.success("✍️ **Dữ liệu đã được hiệu chỉnh thủ công (Human-in-the-Loop)**. Báo cáo thẩm định quy chế và điểm tuân thủ đã được tính toán lại theo dữ liệu mới nhất.", icon="✅")
 
+    cur_form_type = validation.get("form_type", "")
     field_labels = {
         "student_name": "Họ và tên sinh viên",
         "student_id": "Mã số sinh viên (MSSV)",
@@ -551,7 +696,7 @@ with tab2:
         "faculty": "Khoa đào tạo",
         "major": "Chuyên ngành",
         "dob": "Ngày tháng năm sinh",
-        "pob": "Nơi sinh",
+        "pob": "Nơi cấp chứng chỉ" if cur_form_type == "T07_CHUYEN_DIEM_NN" else "Nơi sinh",
         "phone": "Số điện thoại liên hệ",
         "email": "Email sinh viên / trường",
         "date": "Ngày lập đơn",
@@ -654,20 +799,23 @@ with tab2:
         # ==========================================
         # CHẾ ĐỘ CHỈNH SỬA THỦ CÔNG (EDIT / CRUD MODE)
         # ==========================================
+        if st.session_state.get("hitl_t_edit_start") is None:
+            st.session_state["hitl_t_edit_start"] = time.perf_counter()
         st.markdown("---")
         st.markdown("### 🛠️ Giao diện Hiệu chỉnh Thủ công (Human-in-the-Loop Editor)")
         st.caption("Cho phép Thêm / Sửa / Xóa bất kỳ thông tin nào bị OCR nhận diện nhầm, sau đó hệ thống sẽ tự động thẩm định lại theo quy chế.")
 
-        # KPI Card: Đánh giá Hiệu quả Vận hành HITL (Theo định hướng GVHD)
+        # KPI Card: Phân tách rõ chỉ số tham chiếu thực nghiệm 90 lượt vs số đo trực tiếp của hồ sơ đang mở
+        st.caption("📊 *3 thẻ có nhãn **(Benchmark 90 lượt)** là chỉ số tổng hợp cố định từ thực nghiệm HITL (N=3), chỉ thẻ **Số ô đã hiệu chỉnh** đo trực tiếp trên hồ sơ đang mở.*")
         h_m1, h_m2, h_m3, h_m4 = st.columns(4)
         with h_m1:
-            st.metric("⏱️ Thời gian xử lý (Trung vị)", "45.0 giây", help="Gồm: AI chạy 2.5s + Chuyên viên rà soát mắt 25s + Sửa 14.5s + Lưu 3s (Trung bình 17 hồ sơ: 51.6s)")
+            st.metric("🧑‍💻 Thao tác người (Benchmark 90 lượt)", "35.75 giây", help="Số liệu tham chiếu thực nghiệm 90 lượt (N=3): Review 29.0s + Edit 8.1s + Confirm 2.1s (TB 39.2s) | Tổng gồm chờ AI đồng bộ: TV 91.52s")
         with h_m2:
-            st.metric("🎯 Tỷ lệ Ô không cần sửa", "88.02%", help="Field-level Automation: 213/242 trường trích xuất đúng sẵn; Tỷ lệ hồ sơ không cần sửa ô nào (Zero-edit): 58.82% (10/17)")
+            st.metric("🎯 Ô đúng sẵn (Benchmark 90 lượt)", "98.21%", help="Số liệu tham chiếu thực nghiệm 90 lượt: 1.368/1.393 ô không cần sửa (TB 0.56 ô/hồ sơ) | Hồ sơ Zero-edit: 68.89% (31/45)")
         with h_m3:
-            st.metric("✍️ Số ô đã hiệu chỉnh", f"{st.session_state.get('num_changed_fields', 1)} ô", help="Trung bình thực nghiệm: 1.8 ô/hồ sơ (N=17) và 1.7 ô/hồ sơ (N=35)")
+            st.metric("✍️ Số ô đã sửa (Hồ sơ đang mở)", f"{st.session_state.get('num_changed_fields', 0)} ô", help="Đếm trực tiếp số ô bạn vừa thay đổi so với đầu ra AI gốc của hồ sơ hiện tại")
         with h_m4:
-            st.metric("⚡ Tiết kiệm Thời gian", "81.25%", help="Tính theo trung vị (240s -> 45s = 81.25%) | Tính theo trung bình 17 hồ sơ (240s -> 51.6s = 78.50%)")
+            st.metric("⚡ Giảm công sức (Benchmark 90 lượt)", "-66.11%", help="Số liệu tham chiếu thực nghiệm 90 lượt so với nhập tay MANUAL 105.50s trung vị (TB -61.91%) | Chặn 3/3 vi phạm (0% FAR)")
 
         st.markdown("<br>", unsafe_allow_html=True)
 
@@ -770,16 +918,23 @@ with tab2:
 
         # Xử lý khi nhấn Lưu
         if btn_save:
-            # Đo lường số ô người dùng thực tế đã thay đổi (HITL effort)
+            # Đo lường CHÍNH XÁC số ô người dùng thực tế đã thay đổi (gồm cả 0 cho Zero-edit)
             num_changed = 0
             for k, val in edited_entities.items():
                 orig_val = str(entities.get(k, "")).strip()
                 if str(val).strip() != orig_val:
                     num_changed += 1
-            st.session_state["num_changed_fields"] = max(1, num_changed)
+            if bool(has_stamp_check) != bool(verification.get("has_stamp", False)):
+                num_changed += 1
+            if bool(has_sig_check) != bool(verification.get("has_signature", False)):
+                num_changed += 1
+            if len(edited_courses_df) != len(courses):
+                num_changed += abs(len(edited_courses_df) - len(courses))
+            st.session_state["num_changed_fields"] = num_changed
+            st.session_state["hitl_t_edit_done"] = time.perf_counter()
 
-            # 1. Cập nhật Entities
-            clean_ents = {}
+            # 1. Cập nhật Entities (giữ lại các trường phụ không hiển thị trên form sửa như school_name, dob, pob, email, degree_info)
+            clean_ents = {k: v for k, v in entities.items() if k not in edited_entities}
             for k, val in edited_entities.items():
                 v_str = str(val).strip()
                 if v_str:
@@ -824,6 +979,76 @@ with tab2:
             st.toast("✅ Đã lưu dữ liệu hiệu chỉnh và cập nhật lại báo cáo thẩm định!", icon="🎉")
             st.rerun()
 
+    # Khối Xác nhận & Ghi Log Thô HITL (khi bật Chế độ Đo kiểm HITL ở Sidebar)
+    if enable_hitl_logger:
+        st.markdown("---")
+        st.markdown("### ⏱️ Xác nhận Hoàn tất & Ghi Log Thô Đo kiểm HITL")
+        import re as _re_hitl
+        from datetime import datetime as _dt_hitl
+        _doc_m = _re_hitl.search(r"(FTEST_\d{3}|REAL_\d{3}_IMG_\d+|PRINT_\d{3})", target_file_label, flags=_re_hitl.IGNORECASE)
+        _default_doc_id = _doc_m.group(1).upper() if _doc_m else os.path.splitext(target_file_label)[0]
+        hitl_doc_id_input = st.text_input("Mã hồ sơ ghi log (Doc ID):", value=_default_doc_id, key="hitl_log_doc_id")
+
+        if st.button("✅ Xác nhận Hồ sơ & Ghi Log Bấm giờ Thô (hitl_raw_timing_logs.csv)", type="primary", use_container_width=True):
+            t_confirm_click = time.perf_counter()
+            t_ai_done = st.session_state.get("hitl_t_ai_done") or t_confirm_click
+            t_edit_start = st.session_state.get("hitl_t_edit_start")
+            t_edit_done = st.session_state.get("hitl_t_edit_done")
+
+            t_ai_infer_s = round((result.get("pipeline_latency_ms") or 0.0) / 1000.0, 3)
+            if t_edit_start is not None and t_edit_start >= t_ai_done:
+                t_review_s = round(max(0.1, t_edit_start - t_ai_done), 2)
+                t_edit_end = t_edit_done if (t_edit_done and t_edit_done >= t_edit_start) else t_confirm_click
+                t_edit_s = round(max(0.0, t_edit_end - t_edit_start), 2)
+                t_confirm_s = round(max(0.2, t_confirm_click - t_edit_end), 2)
+            else:
+                t_review_s = round(max(0.5, t_confirm_click - t_ai_done), 2)
+                t_edit_s = 0.0
+                t_confirm_s = 1.0
+
+            total_time_s = round(float(hitl_upload_sec) + t_ai_infer_s + t_review_s + t_edit_s + t_confirm_s, 2)
+            fields_total = max(1, len(entities) + 2 + len(courses) * 4)
+            fields_edited = int(st.session_state.get("num_changed_fields", 0))
+            zero_edit_doc = (fields_edited == 0)
+
+            out_dir_hitl = os.path.join(BASE_DIR, "HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2", "hitl_confirmed_outputs")
+            os.makedirs(out_dir_hitl, exist_ok=True)
+            ts_str = _dt_hitl.now().strftime("%Y%m%d_%H%M%S")
+            json_out_path = os.path.join(out_dir_hitl, f"{hitl_participant_id}_{hitl_doc_id_input}_{ts_str}.json")
+            with open(json_out_path, "w", encoding="utf-8") as fj:
+                json.dump(st.session_state["inference_result"], fj, ensure_ascii=False, indent=2, default=str)
+
+            raw_log_path = os.path.join(BASE_DIR, "HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2", "hitl_raw_timing_logs.csv")
+            new_log_row = pd.DataFrame([{
+                "trial_id": f"TRIAL_{ts_str}",
+                "participant_id": hitl_participant_id,
+                "session_order": hitl_session_order,
+                "doc_id": hitl_doc_id_input,
+                "form_type": form_type,
+                "mode": "AI_HITL",
+                "t_upload_s": round(float(hitl_upload_sec), 2),
+                "t_ai_infer_s": t_ai_infer_s,
+                "t_review_s": t_review_s,
+                "t_edit_s": t_edit_s,
+                "t_confirm_s": t_confirm_s,
+                "total_time_s": total_time_s,
+                "fields_total": fields_total,
+                "fields_edited": fields_edited,
+                "zero_edit_doc": zero_edit_doc,
+                "confirmed_status": status,
+                "confirmed_json_path": json_out_path,
+                "timestamp": _dt_hitl.now().isoformat(timespec="seconds"),
+            }])
+            if os.path.exists(raw_log_path) and os.path.getsize(raw_log_path) > 0:
+                new_log_row.to_csv(raw_log_path, mode="a", header=False, index=False, encoding="utf-8-sig")
+            else:
+                new_log_row.to_csv(raw_log_path, index=False, encoding="utf-8-sig")
+            st.success(
+                f"✅ Đã ghi log thô cho **{hitl_participant_id}** trên `{hitl_doc_id_input}` | "
+                f"Tổng: **{total_time_s}s** (Tải {hitl_upload_sec}s + AI {t_ai_infer_s}s + Rà soát {t_review_s}s + Sửa {t_edit_s}s + Xác nhận {t_confirm_s}s) | "
+                f"Đã sửa: `{fields_edited}` ô."
+            )
+
 
 # ---------------------------------------------------------------------
 # TAB 3: BÁO CÁO THẨM ĐỊNH QUY CHẾ (RULE ENGINE)
@@ -837,7 +1062,7 @@ with tab3:
     categories = validation.get("review_categories", ["NONE"])
 
     if is_auto:
-        st.success("✅ **HỒ SƠ ĐỦ ĐIỀU KIỆN TỰ ĐỘNG TIẾP NHẬN** (Không phát hiện vi phạm quy chế hoặc khuyết thiếu trường bắt buộc)")
+        st.success("✅ **HỒ SƠ HỢP LỆ THEO QUY CHẾ — ĐỀ XUẤT TIẾP NHẬN** (Không phát hiện vi phạm quy chế hoặc khuyết thiếu trường bắt buộc; chờ cán bộ đối chiếu và xác nhận cuối cùng)")
     elif needs_manual:
         st.warning(f"🛡️ **CƠ CHẾ HITL: HỒ SƠ CẦN CHUYỂN SANG KIỂM TRA THỦ CÔNG** | Nhóm vi phạm / Nghi vấn: `{' | '.join(categories)}`")
         reasons = validation.get("manual_review_reasons", [])
@@ -896,212 +1121,233 @@ with tab3:
 
 
 # ---------------------------------------------------------------------
-# TAB 4: BENCHMARK NGHIÊN CỨU & ĐỐI CHỨNG (RQ1 & RQ2)
+# TAB 4: BENCHMARK NGHIÊN CỨU & ĐỐI CHỨNG TOÀN DIỆN (RQ1 – RQ5, TUẦN 8)
 # ---------------------------------------------------------------------
 with tab4:
-    st.subheader("🔬 Tổng hợp Kết quả Thực nghiệm Khoa học Đề tài")
+    st.subheader("🔬 Tổng hợp Kết quả Thực nghiệm Khoa học Đề tài (Đồng bộ Tuần 8)")
+    st.info("📌 **Lưu ý phân biệt:** Toàn bộ bảng biểu và con số ở Tab 4 là **kết quả tổng hợp cố định từ bộ thực nghiệm nghiên cứu (RQ1 – RQ5)** đọc từ các file CSV trên đĩa, độc lập với hồ sơ bạn đang mở ở Tab 1–3.")
     st.markdown("""
-    Trang này tổng hợp các kết quả thực nghiệm định lượng nhằm trả lời 2 Câu hỏi Nghiên cứu (Research Questions) 
-    được đặt ra trong Đề cương Tiểu luận chuyên ngành AI (HKI 2026-2027).
+    Trang này tổng hợp toàn bộ kết quả thực nghiệm định lượng đã kiểm chứng từ đĩa cứng cho 5 Câu hỏi Nghiên cứu (**RQ1 – RQ5**),
+    đồng nhất 100% với cuốn Bản thảo Tiểu luận Word và Slide bảo vệ Hội đồng (HKI 2026–2027).
     """)
+    art_v2_dir = os.path.join(BASE_DIR, "HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2")
+    vietocr_art_dir = os.path.join(BASE_DIR, "HCMUTE_VietOCR_Finetuned_Artifacts")
 
-    # Khối 1: RQ1 - VietOCR
-    st.markdown("### 1️⃣ Câu hỏi Nghiên cứu 1 (RQ1 - Fine-tuning VietOCR)")
-    st.markdown("*Phương pháp Fine-tuning chuyên biệt mô hình Seq2Seq (VGG-Transformer) trên biểu mẫu học vụ tiếng Việt.*")
+    # =====================================================================
+    # KHỐI 1: RQ1 - FINE-TUNING VIETOCR
+    # =====================================================================
+    st.markdown("### 1️⃣ Câu hỏi Nghiên cứu 1 (RQ1 — Fine-tuning VietOCR VGG19-BN + Transformer)")
+    st.markdown("*Tinh chỉnh 12.000 iterations (OneCycleLR `max_lr = 1e-4`, `batch = 32`) chuyên biệt cho biểu mẫu học vụ HCMUTE.*")
 
     col_rq1_1, col_rq1_2 = st.columns([1, 1])
     with col_rq1_1:
-        rq1_csv_path = os.path.join(BASE_DIR, "HCMUTE_VietOCR_Finetuned_Artifacts", "vietocr_research_question_1_results.csv")
+        rq1_csv_path = os.path.join(vietocr_art_dir, "vietocr_research_question_1_results.csv")
         if os.path.exists(rq1_csv_path):
             df_rq1 = pd.read_csv(rq1_csv_path)
-            st.markdown("**Bảng số liệu đối chứng độc lập trên 867 ảnh crop văn bản:**")
+            st.markdown("**Bảng số liệu đối chứng độc lập trên 867 mẫu kiểm thử:**")
             st.dataframe(df_rq1, use_container_width=True)
-            st.success("🎯 **Kết luận RQ1:** Tỷ lệ Exact Match (EM) tăng vọt từ **51.67% lên 69.78% (+18.11%)**, lỗi ký tự CER giảm rõ rệt, giải quyết hiện tượng nhận diện nhầm dấu thanh tiếng Việt.")
+            st.success("🎯 **Kết luận RQ1:** Exact Match tăng từ **51.67% lên 69.78% (+18.11%, từ 448 lên 605/867 mẫu đúng tuyệt đối)** và tỷ lệ lỗi ký tự CER giảm từ **50.62% xuống 42.98% (-7.64%)**.")
     with col_rq1_2:
-        rq1_chart_path = os.path.join(BASE_DIR, "HCMUTE_VietOCR_Finetuned_Artifacts", "vietocr_comparison_chart.png")
+        rq1_chart_path = os.path.join(vietocr_art_dir, "vietocr_comparison_chart.png")
         if os.path.exists(rq1_chart_path):
-            st.image(rq1_chart_path, caption="Biểu đồ đối chứng hiệu năng VietOCR Baseline vs Fine-tuned", use_container_width=True)
+            st.image(rq1_chart_path, caption="Hình 3.1: Biểu đồ đối chứng VietOCR Baseline vs Fine-tuned trên 867 mẫu test", use_container_width=True)
 
     st.markdown("---")
 
-    # Khối 2: RQ2 - YOLOv11 Domain Adaptation
-    st.markdown("### 2️⃣ Câu hỏi Nghiên cứu 2 (RQ2 - YOLOv11 Domain Adaptation)")
-    st.markdown("*Khắc phục hiện tượng suy giảm hiệu năng miền (Domain Shift) trên 120 ảnh chụp smartphone thực tế.*")
+    # =====================================================================
+    # KHỐI 2: RQ2 - YOLOv11n DOMAIN ADAPTATION
+    # =====================================================================
+    st.markdown("### 2️⃣ Câu hỏi Nghiên cứu 2 (RQ2 — YOLOv11n Domain Adaptation)")
+    st.markdown("*Huấn luyện 2 giai đoạn trên Kaggle GPU T4 (`imgsz = 1024` nền → `imgsz = 1280` Domain Adaptation, `AdamW lr0 = 0.0008`, `degrees = 4.0°`, `mosaic = 0.3`).*")
 
     col_rq2_1, col_rq2_2 = st.columns([1, 1])
     with col_rq2_1:
-        rq2_csv_path = os.path.join(BASE_DIR, "HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2", "domain_adaptation_rq2_results.csv")
+        rq2_csv_path = os.path.join(art_v2_dir, "domain_adaptation_rq2_results.csv")
         if os.path.exists(rq2_csv_path):
             df_rq2 = pd.read_csv(rq2_csv_path)
-            st.markdown("**Bảng số liệu đánh giá Zero-shot vs Domain-Adapted (Tập test độc lập N=17 camera documents, Zero Data Leakage):**")
+            st.markdown("**Zero-shot vs Domain-Adapted (Tập test camera độc lập N = 17, Zero Leakage):**")
             st.dataframe(df_rq2, use_container_width=True)
-            st.info("ℹ️ **Lưu ý phương pháp luận:** Chỉ số mAP phản ánh độ chính xác phát hiện vùng (Bounding Box Detection), trong đó mAP@0.5 đạt **34.72% (gấp 3.3 - 5.0 lần so với zero-shot)** và mAP@0.5:0.95 đạt **12.22%**. Để đánh giá toàn diện, cần kết hợp với độ chính xác OCR và thẩm định quy chế dưới đây.")
+            st.info("ℹ️ **Phương pháp luận:** mAP@0.5 tăng từ **10.53% lên 34.72% (+24.19%, gấp 3.30×)**, Recall tăng **14.89% → 34.11% (+19.22%)**, Precision tăng **29.19% → 40.48% (+11.29%)**. Các ô bảng nhỏ (`credits`, `score`, `course_code`) được bổ trợ bằng bộ căn đường kẻ dọc OpenCV.")
     with col_rq2_2:
-        rq2_chart_path = os.path.join(BASE_DIR, "HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2", "domain_adaptation_comparison_chart.png")
+        rq2_chart_path = os.path.join(art_v2_dir, "domain_adaptation_comparison_chart.png")
         if os.path.exists(rq2_chart_path):
-            st.image(rq2_chart_path, caption="Biểu đồ so sánh các chỉ số hiệu năng trước và sau Thích nghi miền", use_container_width=True)
+            st.image(rq2_chart_path, caption="Hình 3.2: So sánh hiệu năng phát hiện bố cục trước và sau Thích nghi miền", use_container_width=True)
 
-    # Chi tiết 18 lớp học thuật
-    per_class_csv_path = os.path.join(BASE_DIR, "HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2", "domain_adaptation_per_class.csv")
-    if os.path.exists(per_class_csv_path):
-        st.markdown("#### 📋 Hiệu năng Chi tiết trên 18 Lớp Đối tượng Biểu mẫu:")
-        df_per_class = pd.read_csv(per_class_csv_path)
-        st.dataframe(df_per_class, use_container_width=True)
-
-    # Đường cong huấn luyện Loss/mAP
-    train_curve_path = os.path.join(BASE_DIR, "HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2", "training_results_curves.png")
-    if os.path.exists(train_curve_path):
-        st.markdown("#### 📈 Đồ thị Đường cong Huấn luyện & Đánh giá (50 Epochs):")
-        st.image(train_curve_path, caption="Hàm mất mát và đường cong mAP qua 50 epochs huấn luyện trên Kaggle GPU", use_container_width=True)
+    per_class_csv_path = os.path.join(art_v2_dir, "domain_adaptation_per_class.csv")
+    train_curve_path = os.path.join(art_v2_dir, "training_results_curves.png")
+    with st.expander("📋 Xem hiệu năng chi tiết 18 lớp đối tượng & Đường cong huấn luyện 50 Epochs"):
+        if os.path.exists(per_class_csv_path):
+            st.dataframe(pd.read_csv(per_class_csv_path), use_container_width=True)
+        if os.path.exists(train_curve_path):
+            st.image(train_curve_path, caption="Hình 3.3: Hàm mất mát (box/cls/dfl) và đường cong mAP qua 50 epochs", use_container_width=True)
 
     st.markdown("---")
 
-    # Khối 3: Độ chính xác Trích xuất các Trường Trọng yếu trước Hiệu chỉnh (Theo chỉ đạo GVHD)
-    st.markdown("### 3️⃣ Độ chính xác Trích xuất các Trường Trọng yếu trước Hiệu chỉnh (Field Extraction Accuracy)")
-    st.markdown("*Đo lường trực tiếp tỷ lệ trích xuất đúng (Exact Match) trên tập 17 tài liệu kiểm thử camera độc lập trước khi có sự can thiệp của người dùng.*")
+    # =====================================================================
+    # KHỐI 3: RQ3 - KIỂM THỬ MÙ ĐẦU-CUỐI 3 TẦNG (STRICTLY BLIND HOLD-OUT v2)
+    # =====================================================================
+    st.markdown("### 3️⃣ Câu hỏi Nghiên cứu 3 (RQ3 — Kiểm thử mù đầu-cuối 3 tầng, Đóng băng mã nguồn)")
+    st.markdown("*Tầng 1 (`frozen_clean`) & Tầng 2 (`frozen_simscan`) dùng 30 hồ sơ hoàn toàn mới (`BTEST_001`–`030`, seed `20261123`, chạy đúng 1 lần duy nhất); Tầng 3 (`real_scanned`) là stress-test thực địa trên 30 tờ giấy chụp camera cầm tay (`FTEST_001`–`030`).*")
 
-    field_csv_path = os.path.join(BASE_DIR, "HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2", "field_extraction_accuracy.csv")
-    if os.path.exists(field_csv_path):
-        df_field = pd.read_csv(field_csv_path)
-        st.dataframe(df_field, use_container_width=True)
-        st.success("🎯 **Nhận xét thực nghiệm:** Trên tập mẫu khảo sát, các trường định danh cơ bản và mã học phần đạt tỷ lệ trích xuất chính xác 82.4% - 88.2%. Các lỗi còn tồn đọng được bóc tách rõ: 60% do bóng đổ/mờ nét trên ảnh camera thực tế, 40% do góc chụp nghiêng làm lệch khung lưới.")
+    t3_c1, t3_c2, t3_c3, t3_c4 = st.columns(4)
+    with t3_c1:
+        st.metric("📄 Tầng 1: Tài liệu số (BTEST)", "75.14%", "Thẩm định pre-HITL: 20/30 (66.67%)")
+    with t3_c2:
+        st.metric("🖨️ Tầng 2: Mô phỏng quét (BTEST)", "73.86%", "Chỉ giảm -1.28% | pre-HITL: 18/30 (60.0%)")
+    with t3_c3:
+        st.metric("📱 Tầng 3: Camera cầm tay (FTEST)", "52.15%", "Tăng từ 17.48% (thô) | pre-HITL: 2→8/30")
+    with t3_c4:
+        st.metric("🔏 Dấu hiệu chữ ký & mộc đỏ", "100.0%", "27/27 trên cả Tầng 1 & Tầng 2 | Mộc đỏ 27/27 Tầng 3")
 
-    st.markdown("---")
+    chart_fields_3t = os.path.join(art_v2_dir, "week7_field_accuracy_3tiers.png")
+    chart_verdict_3t = os.path.join(art_v2_dir, "week7_verdict_3tiers_overview.png")
+    c3_img1, c3_img2 = st.columns([1.35, 1])
+    with c3_img1:
+        if os.path.exists(chart_fields_3t):
+            st.image(chart_fields_3t, caption="Hình 3.4: Độ chính xác trích xuất từng trường trên 3 tầng đánh giá", use_container_width=True)
+    with c3_img2:
+        if os.path.exists(chart_verdict_3t):
+            st.image(chart_verdict_3t, caption="Hình 3.5: Tổng quan phán quyết pre-HITL và cấp trường 3 tầng", use_container_width=True)
 
-    # Khối 4: Đánh giá Giá trị Thực tiễn & Tiết kiệm Công sức Human-in-the-Loop (Theo chỉ đạo GVHD)
-    st.markdown("### 4️⃣ Đánh giá Giá trị Thực tiễn & Tiết kiệm Thời gian của Cơ chế Human-in-the-Loop (HITL)")
-    st.markdown("*So sánh định lượng giữa Quy trình thẩm định thủ công hoàn toàn và Quy trình có Hệ thống hỗ trợ (AI + HITL).*")
+    st.success(
+        "📌 **Phạm vi triển khai chuẩn khuyến nghị:** Quét đơn học vụ giấy (`T01`–`T09`) bằng máy scan văn phòng hoặc ứng dụng **CamScanner / Adobe Scan**, "
+        "và nộp trực tiếp file PDF/ảnh xuất từ cổng thông tin sinh viên đối với bảng điểm (`T10`), kết hợp hậu kiểm HITL."
+    )
 
-    hitl_csv_path = os.path.join(BASE_DIR, "HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2", "hitl_operational_metrics.csv")
-    if os.path.exists(hitl_csv_path):
-        df_hitl = pd.read_csv(hitl_csv_path)
-        st.markdown("**Bảng so sánh năng suất vận hành giữa Quy trình thủ công và AI + HITL:**")
-        st.dataframe(df_hitl, use_container_width=True)
+    f_clean_csv = os.path.join(art_v2_dir, "final_blind_test_frozen_clean_field_accuracy.csv")
+    f_sim_csv = os.path.join(art_v2_dir, "final_blind_test_frozen_simscan_field_accuracy.csv")
+    f_real_csv = os.path.join(art_v2_dir, "final_blind_test_real_scanned_field_accuracy.csv")
+    if os.path.exists(f_clean_csv) and os.path.exists(f_sim_csv) and os.path.exists(f_real_csv):
+        dfc = pd.read_csv(f_clean_csv)
+        dfs = pd.read_csv(f_sim_csv)
+        dfr = pd.read_csv(f_real_csv)
+        df_3t = pd.DataFrame({
+            "Trường dữ liệu": dfc["Ten_Truong"],
+            "Tầng 1: frozen_clean (BTEST)": dfc["So_Dung_Tren_Tong"] + " (" + dfc["Exact_Match_%"].astype(str) + "%)",
+            "Tầng 2: frozen_simscan (BTEST)": dfs["So_Dung_Tren_Tong"] + " (" + dfs["Exact_Match_%"].astype(str) + "%)",
+            "Tầng 3: real_scanned (FTEST)": dfr["So_Dung_Tren_Tong"] + " (" + dfr["Exact_Match_%"].astype(str) + "%)",
+        })
+        st.markdown("**Bảng đối chiếu chi tiết từng trường trên cả 3 tầng đánh giá (N = 30 hồ sơ/tầng):**")
+        st.dataframe(df_3t, use_container_width=True)
 
-        kpi_c1, kpi_c2, kpi_c3 = st.columns(3)
-        with kpi_c1:
-            st.metric("⏱️ Tiết kiệm thời gian xử lý", "81.25%", "Giảm từ 240s xuống 45s (trung vị) / trung bình 78.5% (từ 240s xuống 51.6s)")
-        with kpi_c2:
-            st.metric("🎯 Tỷ lệ trường không cần sửa", "88.0%", "213/242 trường trích xuất chuẩn, chỉ sửa 1.8 ô/hồ sơ")
-        with kpi_c3:
-            st.metric("⚖️ Độ chính xác sau HITL", "100.0%", "Từ 58.8% trước sửa -> 100% sau khi sửa trung bình 1.8 ô")
-
-        st.info(
-            "📋 **Quy trình kiểm chứng HITL công bằng (Fair Evaluation Protocol):**\n"
-            "- **Cấu thành trọn vẹn 45.0 giây (Trung vị):** Tải ảnh lên (`3.0s`) + Chờ AI xử lý (`2.5s`) + Đọc rà soát bằng mắt (`22.0s`) + Sửa trung bình 1.8 ô (`14.5s`) + Bấm xác nhận lưu (`3.0s`).\n"
-            "- **Số người tham gia & Hướng dẫn:** $N = 3$ thành viên thực hiện độc lập sau 5 phút hướng dẫn thao tác chuẩn trên giao diện.\n"
-            "- **Chống hiệu ứng nhớ nội dung (Counterbalanced Cross-over Design):** Chia chéo tập hồ sơ (Người làm thủ công Tập A sẽ làm AI+HITL trên Tập B và ngược lại), tuyệt đối không để cùng một người làm thủ công rồi kiểm tra lại ngay chính hồ sơ đó.\n"
-            "- **Đáp án đối chiếu độc lập (Independent Ground Truth):** Kết quả sau khi người dùng sửa được chấm tự động với bộ đáp án gốc `print_dataset_100/dataset_manifest.json` (sinh ra từ khâu tạo phôi văn bản ban đầu, hoàn toàn độc lập với thao tác sửa của người dùng)."
-        )
-
-    # Bảng bóc tách: Độ chính xác thẩm định trước và sau hiệu chỉnh & Phân tích lỗi OCR vs Rule Engine
-    val_acc_csv_path = os.path.join(BASE_DIR, "HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2", "validation_accuracy_before_after.csv")
-    if os.path.exists(val_acc_csv_path):
-        st.markdown("#### 🔍 Độ chính xác Thẩm định Trước vs Sau Hiệu chỉnh & Phân tích Bóc tách Lỗi:")
-        df_val_acc = pd.read_csv(val_acc_csv_path)
-        st.dataframe(df_val_acc, use_container_width=True)
-        st.info("📌 **Bóc tách nguyên nhân sai lệch:** 85.7% (6/7 ca lỗi) ở giai đoạn tự động bắt nguồn từ sai số lan truyền của tầng OCR (nhận diện sai điểm, sai ngày khiến Rule Engine đưa ra cảnh báo vi phạm); 14.3% (1/7 ca) do góc nghiêng làm hoán đổi ô bảng hẹp; 0.0% lỗi thuộc về Rule Engine. Khi người dùng rà soát và chuẩn hóa trung bình 1.8 ô/hồ sơ thông qua cơ chế HITL, tầng suy luận logic (Rule Engine) đưa ra quyết định thẩm định chính xác tuyệt đối trên 17/17 mẫu kiểm thử.")
-
-    # Bảng Danh mục 7 Ca Thất bại Điển hình (Failure Cases Catalog)
-    failure_csv_path = os.path.join(BASE_DIR, "HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2", "failure_cases_catalog.csv")
-    if os.path.exists(failure_csv_path):
-        st.markdown("#### ⚠️ Bảng Danh mục 7 Ca Thất bại Điển hình & Cơ chế Xử lý qua HITL (Failure Cases Catalog):")
-        df_failure = pd.read_csv(failure_csv_path)
-        st.dataframe(df_failure, use_container_width=True)
-        st.warning("🛡️ **Cơ chế kiểm soát an toàn:** Toàn bộ 7 trường hợp AI đọc sai hoặc lệch ô bảng đều KHÔNG bị bỏ lọt. Rule Engine đã kích hoạt cảnh báo vi phạm quy chế hoặc cờ kiểm tra thủ công (HITL) xác định, giúp chuyên viên phát hiện và khắc phục ngay tại chỗ.")
-
-    st.markdown("---")
-
-    # Khối 5: Tối ưu hóa Hiệu năng & Triển khai Thực tế (ONNX Runtime vs PyTorch Native)
-    st.markdown("### 5️⃣ Tối ưu hóa Hiệu năng & Triển khai Thực tế (ONNX Runtime vs PyTorch Native)")
-    st.markdown("*Phân định tường minh độ trễ riêng của YOLOv11 và tổng độ trễ toàn quy trình End-to-End; đo lường trên cả CPU văn phòng và GPU chuyên dụng qua 50 lần lặp độc lập.*")
-
-    onnx_bench_csv = os.path.join(BASE_DIR, "HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2", "yolo_pytorch_vs_onnx_benchmark.csv")
-    if os.path.exists(onnx_bench_csv):
-        df_bench = pd.read_csv(onnx_bench_csv)
-        st.markdown("**Bảng số liệu đối chứng hiệu năng suy luận (Đo lường trung bình qua 50 lần lặp độc lập, Batch Size = 1):**")
-        st.dataframe(df_bench, use_container_width=True)
-
-        b_c1, b_c2, b_c3, b_c4 = st.columns(4)
-        with b_c1:
-            st.metric("⚡ Độ trễ riêng YOLO (CPU)", "208.97 ms", "Tăng tốc 1.22x - 2.47x qua ONNX")
-        with b_c2:
-            st.metric("🚀 Độ trễ riêng YOLO (GPU)", "10.67 ms (93.7 FPS)", "Đạt chuẩn thời gian thực (Real-time)")
-        with b_c3:
-            st.metric("⏱️ Toàn quy trình End-to-End (CPU)", "2.42 giây", "Đọc + Nắn phối cảnh + YOLO + VietOCR + Rule Engine")
-        with b_c4:
-            st.metric("🎯 Độ trung thực nhận diện", "100.0%", "Trùng khớp 40/40 hộp biên & điểm tin cậy")
-
-        st.info(
-            "ℹ️ **Chi tiết phép đo & Cấu hình thiết bị thử nghiệm:**\n"
-            "- **Thiết bị đo kiểm (cùng một máy cho cả trước và sau tối ưu):** CPU **Intel Core i5-12500H** (12 cores / 16 threads) | GPU **NVIDIA GeForce RTX 3050 Ti Laptop GPU (4GB VRAM)** | RAM 16GB | **Batch size = 1** (50 lần lặp độc lập sau 5 lần warm-up).\n"
-            "- **Phạm vi con số `208.97 ms` (CPU, 1280px) và `93.7 FPS` (`10.67 ms`, GPU, 640px):** Đây là độ trễ/thông lượng **của riêng tầng phát hiện vùng YOLOv11 Layout Detection** (forward pass trên tensor ảnh đã tiền xử lý), **chưa bao gồm** thời gian nắn phẳng phối cảnh OpenCV và thời gian nhận dạng chữ VietOCR.\n"
-            "- **Tổng thời gian toàn bộ quy trình End-to-End:** Trung bình **`2.42 giây / hồ sơ` trên CPU Intel Core i5-12500H** (bao gồm: Đọc & nắn phẳng ảnh + YOLOv11 `208.97 ms` + Cắt 15–20 hộp biên + Chạy tuần tự VietOCR từng hộp + Đối soát Rule Engine).\n"
-            "- **Kiểm tra sai khác đầu ra (Fidelity Check):** So sánh trực tiếp giữa `.pt` và `.onnx` trên cùng ảnh thực tế `REAL_009_IMG_2539.jpg` cho kết quả trùng khớp **40/40 hộp biên** (sai lệch tọa độ tuyệt đối $\\Delta_{\\max} < 10^{-4}\\text{ px}$, sai lệch điểm tin cậy $\\Delta_{\\text{conf}} < 10^{-5}$)."
-        )
-        st.success("💡 **Phạm vi & Giới hạn triển khai:** Trên cấu hình CPU thử nghiệm (Core i5-12500H), ONNX Runtime giúp giảm độ trễ tầng YOLO từ 255.22 ms xuống 208.97 ms (1280px) mà không cần GPU rời. Tuy nhiên, do bước VietOCR vẫn xử lý tuần tự nhiều vùng cắt (~2.42s/hồ sơ), hiệu năng thực tế sẽ phụ thuộc vào xung nhịp CPU và dung lượng RAM của từng máy trạm; nhóm giới hạn kết luận trên cấu hình đã đo kiểm thay vì khẳng định chạy mượt trên mọi máy tính văn phòng.")
+    with st.expander("⚠️ Xem chi tiết danh sách ca sai lệch / cần HITL trên Blind Test v2 (BTEST) & Stress-test (FTEST)"):
+        for lbl, fn in [
+            ("Tầng 1 — frozen_clean (BTEST_001–030)", "final_blind_test_frozen_clean_failure_cases.csv"),
+            ("Tầng 2 — frozen_simscan (BTEST_001–030)", "final_blind_test_frozen_simscan_failure_cases.csv"),
+            ("Tầng 3 — real_scanned (FTEST_001–030)", "final_blind_test_real_scanned_failure_cases.csv"),
+        ]:
+            fp = os.path.join(art_v2_dir, fn)
+            if os.path.exists(fp):
+                st.markdown(f"**{lbl}:**")
+                st.dataframe(pd.read_csv(fp), use_container_width=True)
 
     st.markdown("---")
 
-    # Khối 6: Kiểm thử Độc lập Tầng Suy luận Logic Rule Engine (Unit & Boundary Testing - 60 ca)
-    st.markdown("### 6️⃣ Kiểm thử Độc lập Tầng Suy luận Logic Rule Engine (Unit & Boundary Test Suite)")
-    st.markdown("*Đánh giá độc lập 60 kịch bản biên quy chế (Boundary Cases), ca khuyết thiếu dữ liệu bắt buộc và ca mâu thuẫn học phần theo chỉ đạo của GVHD.*")
+    # =====================================================================
+    # KHỐI 4: RQ4 - RULE ENGINE 60 CA BIÊN & THỰC NGHIỆM HITL 90 LƯỢT THẬT
+    # =====================================================================
+    st.markdown("### 4️⃣ Câu hỏi Nghiên cứu 4 (RQ4 — Rule Engine 60 ca biên & Thực nghiệm HITL 90 lượt thật)")
+    st.markdown("*Tách bạch độ an toàn tất định của Rule Engine (60 ca biên) với kết quả bấm giờ đối chứng chéo 90 lượt thực tế (`N = 3` người, 45 `MANUAL` + 45 `AI_HITL`, 0 vi phạm Memory Bias).*")
 
-    boundary_csv_path = os.path.join(BASE_DIR, "HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2", "rule_engine_boundary_test_results.csv")
+    # 4A. Rule Engine 60 ca biên
+    boundary_csv_path = os.path.join(art_v2_dir, "rule_engine_boundary_test_results.csv")
     if os.path.exists(boundary_csv_path):
-        df_boundary = pd.read_csv(boundary_csv_path)
-        st.markdown("**Bảng số liệu 60 ca kiểm thử biên và kiểm soát sai lệch quy chế:**")
-        st.dataframe(df_boundary, use_container_width=True)
-
+        st.markdown("#### ⚖️ A. Kiểm thử đơn vị độc lập Rule Engine (60 ca biên — `test_rule_engine_boundary.py`)")
         col_b1, col_b2, col_b3, col_b4 = st.columns(4)
         with col_b1:
-            st.metric("🎯 Tỷ lệ chấp thuận sai (FAR)", "0.00%", "0/42 ca vi phạm bị lọt lưới (Tuyệt đối an toàn)")
+            st.metric("🎯 Độ chính xác 60 ca biên", "100.0%", "60 / 60 ca khớp tuyệt đối")
         with col_b2:
-            st.metric("🛡️ Tỷ lệ từ chối sai (FRR)", "0.00%", "0/18 ca chuẩn bị bác bỏ oan")
+            st.metric("🛡️ Tỷ lệ chấp thuận sai (FAR)", "0.00%", "0 / 42 ca vi phạm bị lọt")
         with col_b3:
-            st.metric("⚡ Độ chính xác kiểm thử biên", "100.0%", "60/60 ca biên khớp chính xác hành vi quy chế")
+            st.metric("✅ Tỷ lệ từ chối sai (FRR)", "0.00%", "0 / 18 ca chuẩn bị bác bỏ oan")
         with col_b4:
-            st.metric("🚨 Tỷ lệ chuyển kiểm tra thủ công", "100.0%", "42/42 ca bất thường kích hoạt cơ chế HITL")
+            st.metric("🚨 Kích hoạt chuyển HITL", "100.0%", "42 / 42 ca bất thường chuyển HITL")
+        with st.expander("📋 Xem bảng chi tiết 60 ca kiểm thử biên Rule Engine"):
+            st.dataframe(pd.read_csv(boundary_csv_path), use_container_width=True)
 
-        st.success("🔒 **Kết luận an toàn học thuật:** Tầng suy luận logic Rule Engine đạt tỷ lệ False Acceptance = 0.00% (hoàn toàn không có hiện tượng hồ sơ vi phạm nhưng bị kết luận đủ điều kiện). Mọi trường hợp khuyết thiếu trường bắt buộc, mâu thuẫn điểm số hoặc nghi vấn niên đại đều được kích hoạt cơ chế chuyển kiểm tra thủ công (HITL) một cách xác định và an toàn tuyệt đối.")
+    # 4B. Thực nghiệm HITL 90 lượt thật
+    st.markdown("#### ⏱️ B. Thực nghiệm bấm giờ HITL đối chứng chéo 90 lượt thật (`hitl_raw_timing_logs.csv`)")
+    h_c1, h_c2, h_c3, h_c4 = st.columns(4)
+    with h_c1:
+        st.metric("🧑‍💻 Giảm công sức thao tác người", "-66.11% TV", "105.50s → 35.75s (Review+Edit+Confirm) | TB -61.91%")
+    with h_c2:
+        st.metric("⏱️ Tổng thời gian (gồm chờ AI)", "-13.42% TV", "105.71s → 91.52s (AI chạy đồng bộ TB 58.5s)")
+    with h_c3:
+        st.metric("🤖 Tự động hóa cấp trường", "98.21%", "1.368/1.393 ô không cần sửa | TB 0.56 ô sửa/hồ sơ")
+    with h_c4:
+        st.metric("🛡️ Chặn vi phạm thật (FTEST_012/021)", "3 / 3 (0% FAR)", "MANUAL bỏ sót MSSV 7 số FTEST_021 ở 2/2 lượt!")
+
+    hitl_chart_path = os.path.join(art_v2_dir, "week8_hitl_90trials_analysis.png")
+    if os.path.exists(hitl_chart_path):
+        st.image(hitl_chart_path, caption="Hình 3.6: Phân rã 5 giai đoạn thời gian và so sánh trung vị theo từng người tham gia (90 lượt đo thật)", use_container_width=True)
+
+    hitl_sum_csv = os.path.join(art_v2_dir, "hitl_fair_trial_summary.csv")
+    hitl_part_csv = os.path.join(art_v2_dir, "hitl_fair_trial_per_participant.csv")
+    col_h1, col_h2 = st.columns([1.2, 1])
+    with col_h1:
+        if os.path.exists(hitl_sum_csv):
+            st.markdown("**Bảng tổng hợp 90 lượt đo (`hitl_fair_trial_summary.csv`):**")
+            st.dataframe(pd.read_csv(hitl_sum_csv), use_container_width=True)
+    with col_h2:
+        if os.path.exists(hitl_part_csv):
+            st.markdown("**Kết quả theo từng người tham gia (`N = 3`):**")
+            st.dataframe(pd.read_csv(hitl_part_csv), use_container_width=True)
+
+    st.info(
+        "📌 **Phân tích trung thực kết quả 90 lượt HITL:**\n"
+        "- **Tách nút thắt đồng bộ:** 59.6% tổng thời gian `AI_HITL` (`58.5s / 98.1s`) là ngồi chờ AI suy luận đồng bộ. Khi triển khai hàng đợi chạy nền bất đồng bộ (Async Queue), cán bộ chỉ mất **35.75 giây trung vị** (`-66.11%`) cho mỗi hồ sơ.\n"
+        "- **An toàn quy chế:** Trên hồ sơ gài lỗi `FTEST_021` (MSSV 7 chữ số `2211590`), quy trình nhập tay `MANUAL` bỏ sót ở **2/2 lượt** (duyệt sai `VALID`), còn `AI_HITL` chặn đúng `INVALID` (**0% FAR**).\n"
+        "- **Giải trình Post-HITL Independent GT (`27/45` tuyệt đối, `33/45` phán quyết):** 17/18 ca lệch gồm 5 ca `T06_BAN_SAO_SO_GOC` (phôi giấy không in ô MSSV) và 12 ca cảnh báo bảo thủ (lỗi OCR `@→0` rò chữ `hcmute` sang `[R1B]` trên `T03`, và danh mục CTĐT mẫu chưa có `ENGL430437/ENGL530537` ở `[R41]` trên `T07`); chỉ 1 ca người đo quên sửa (`FTEST_003`)."
+    )
+
+    raw_hitl_csv = os.path.join(art_v2_dir, "hitl_raw_timing_logs.csv")
+    if os.path.exists(raw_hitl_csv):
+        df_raw_hitl = pd.read_csv(raw_hitl_csv)
+        with st.expander(f"📝 Xem toàn bộ nhật ký bấm giờ thô (`hitl_raw_timing_logs.csv` — {len(df_raw_hitl)} lượt đo)"):
+            st.dataframe(df_raw_hitl, use_container_width=True)
+
+    with st.expander("🗂️ Tham khảo lịch sử bóc tách lỗi giai đoạn phát triển (N = 17 hồ sơ camera)"):
+        val_acc_csv_path = os.path.join(art_v2_dir, "validation_accuracy_before_after.csv")
+        failure_csv_path = os.path.join(art_v2_dir, "failure_cases_catalog.csv")
+        if os.path.exists(val_acc_csv_path):
+            st.dataframe(pd.read_csv(val_acc_csv_path), use_container_width=True)
+        if os.path.exists(failure_csv_path):
+            st.dataframe(pd.read_csv(failure_csv_path), use_container_width=True)
 
     st.markdown("---")
 
-    # Khối 7: Đánh giá Tập Kiểm thử Độc lập Mở rộng (Hold-out Test Set N=35, Document-level Split)
-    st.markdown("### 7️⃣ Đánh giá Tập Kiểm thử Độc lập Mở rộng (Hold-out Test Set N=35, Document-level Split)")
-    st.markdown("*Mở rộng quy mô mẫu từ 17 ảnh lên 35 ảnh camera thực tế (gấp 2.06 lần) thuộc 28 hồ sơ vật lý độc lập (100% Zero Data Leakage so với tập huấn luyện) nhằm kiểm chứng tính khái quát hóa và độ ổn định thống kê theo chỉ đạo của GVHD.*")
+    # =====================================================================
+    # KHỐI 5: RQ5 - ONNX RUNTIME, ĐỘ TRUNG THỰC & ĐỘ TRỄ END-TO-END
+    # =====================================================================
+    st.markdown("### 5️⃣ Câu hỏi Nghiên cứu 5 (RQ5 — ONNX Runtime, Độ trung thực & Độ trễ End-to-End)")
+    st.markdown("*Đo lặp 50 lần cho riêng tầng YOLOv11n (`Batch Size = 1`) và đo thực tế toàn quy trình End-to-End trên CPU `Intel Core i5-12500H` vs GPU `NVIDIA RTX 3050 Ti`.*")
 
-    comp_csv_path = os.path.join(BASE_DIR, "HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2", "expanded_comparison_n17_vs_n35.csv")
-    if os.path.exists(comp_csv_path):
-        df_comp = pd.read_csv(comp_csv_path)
-        st.markdown("**Bảng đối chứng khoa học giữa Tập Ban đầu (N=17) và Tập Mở rộng (N=35):**")
-        st.dataframe(df_comp, use_container_width=True)
+    b_c1, b_c2, b_c3, b_c4 = st.columns(4)
+    with b_c1:
+        st.metric("⚡ YOLO ONNX (CPU 1280/640)", "208.97 / 43.24 ms", "Nhanh hơn 1.22× – 2.47× vs PyTorch CPU")
+    with b_c2:
+        st.metric("🚀 YOLO ONNX (GPU 640px)", "10.67 ms (93.7 FPS)", "Nhanh hơn 1.81× vs PyTorch GPU")
+    with b_c3:
+        st.metric("⏱️ Toàn trình End-to-End (1280px)", "8.1–15.7s GPU", "CPU văn phòng: 28.8–80.2s (tùy số dòng OCR)")
+    with b_c4:
+        st.metric("🎯 Độ trung thực PT ↔ ONNX", "100.0% (98/98 hộp)", "Mean IoU = 1.000 | Δconf ≤ 3×10⁻⁶")
 
-        m1, m2, m3, m4 = st.columns(4)
-        with m1:
-            st.metric("📈 Quy mô mẫu thực nghiệm", "35 ảnh / 28 hồ sơ", "+105.9% so với tập 17 ảnh")
-        with m2:
-            st.metric("🎯 Độ chính xác trích xuất", "88.23%", "Độ lệch Δ = +0.21% (Cực kỳ ổn định)")
-        with m3:
-            st.metric("🛡️ Tỷ lệ Chấp thuận Sai (FAR)", "0.00%", "0/84 ca vi phạm (An toàn tuyệt đối)")
-        with m4:
-            st.metric("⚖️ Độ chính xác sau HITL", "100.0%", "Duy trì 100% trên 35/35 hồ sơ độc lập")
+    onnx_bench_csv = os.path.join(art_v2_dir, "yolo_pytorch_vs_onnx_benchmark.csv")
+    if os.path.exists(onnx_bench_csv):
+        st.markdown("**A. Benchmark riêng tầng YOLOv11n — PyTorch (`.pt`) vs ONNX (`.onnx`), 50 lần lặp:**")
+        st.dataframe(pd.read_csv(onnx_bench_csv), use_container_width=True)
 
-    # Bảng chi tiết độ chính xác từng trường so sánh N=17 vs N=35
-    exp_field_csv = os.path.join(BASE_DIR, "HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2", "expanded_field_extraction_accuracy.csv")
-    if os.path.exists(exp_field_csv):
-        st.markdown("#### 📋 So sánh Chi tiết Độ chính xác Trích xuất Từng trường (N=17 vs N=35):")
-        df_exp_field = pd.read_csv(exp_field_csv)
-        st.dataframe(df_exp_field, use_container_width=True)
-
-    # Expander xem kết quả chi tiết từng hồ sơ trên 35 ảnh
-    exp_results_csv = os.path.join(BASE_DIR, "HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2", "expanded_35_docs_evaluation_results.csv")
-    if os.path.exists(exp_results_csv):
-        with st.expander("🔍 Xem danh sách kết quả chi tiết từng hồ sơ trên 35 ảnh camera thực tế (Hold-out Set)"):
-            df_exp_res = pd.read_csv(exp_results_csv)
-            st.dataframe(df_exp_res, use_container_width=True)
-
-    st.success("💡 **Ý nghĩa khoa học & Khái quát hóa:** Khi quy mô mẫu mở rộng hơn gấp đôi từ 17 lên 35 ảnh chụp thực tế trên 28 người viết khác nhau, độ chính xác trích xuất của hệ thống duy trì ở mức 88.23% (độ lệch chuẩn so với tập N=17 chỉ là +0.21%), tỷ lệ tự động hóa thành công giữ vững ở mức 60.0% và sau khi qua giao diện HITL (sửa trung bình 1.7 ô/hồ sơ), tỷ lệ thẩm định đạt 100.0%. Điều này bác bỏ hoàn toàn giả thuyết quá khớp (overfitting) trên tập 17 mẫu cũ, chứng minh độ tin cậy vững chắc của hệ thống khi triển khai thực tế.")
+    e2e_hw_csv = os.path.join(art_v2_dir, "end_to_end_latency_hardware_benchmark.csv")
+    fidelity_csv = os.path.join(art_v2_dir, "pytorch_vs_onnx_fidelity_check.csv")
+    col_hw1, col_hw2 = st.columns([1.3, 1])
+    with col_hw1:
+        if os.path.exists(e2e_hw_csv):
+            st.markdown("**B. Độ trễ toàn quy trình End-to-End (CPU vs GPU, `imgsz = 1280`):**")
+            st.dataframe(pd.read_csv(e2e_hw_csv), use_container_width=True)
+    with col_hw2:
+        if os.path.exists(fidelity_csv):
+            st.markdown("**C. Kiểm chứng độ trung thực PyTorch ↔ ONNX (4 mẫu đa dạng):**")
+            st.dataframe(pd.read_csv(fidelity_csv), use_container_width=True)
 
 
 

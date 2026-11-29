@@ -11,6 +11,10 @@ print_dataset_100/
 blank_pdf/
 dataset_ocr/
 dataset_yolo_domain_adaptation/
+final_blind_test_30/
+final_blind_test_30_frozen_v2/
+datasetfinaltest/
+demo_samples/
 
 # ---- Model weights ----
 *.pt
@@ -52,6 +56,8 @@ build/
 *.pptx
 *.pdf
 !sample/*.docx
+Tin_Nhan_Bao_Cao_Tuan_*.txt
+2026-11-26T15-06_export.csv
 
 # ---- Virtual environments ----
 venv/

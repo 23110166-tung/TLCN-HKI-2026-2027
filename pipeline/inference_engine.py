@@ -508,9 +508,9 @@ class DocumentLayoutAndOCR:
         else:
             if not os.path.exists(str(image_input)):
                 raise FileNotFoundError(f"Không tìm thấy file ảnh: {image_input}")
-            img_pil = Image.open(image_input).convert("RGB")
+            img_pil = ImageOps.exif_transpose(Image.open(image_input)).convert("RGB")
             doc_name = os.path.basename(str(image_input))
-            pass_to_yolo = str(image_input)
+            pass_to_yolo = img_pil
 
         w_img, h_img = img_pil.size
 
@@ -601,15 +601,16 @@ class DocumentLayoutAndOCR:
             self._extract_t03_reason_fallback(img_pil, structured_result)
         if form_type != "T10_BANG_DIEM":
             ents_cur = structured_result["entities"]
-            if not ents_cur.get("student_name") or not ents_cur.get("student_id"):
+            if not ents_cur.get("student_name") or not ents_cur.get("student_id") or not ents_cur.get("phone"):
                 self._extract_identity_upper_fallback(img_pil, structured_result)
 
         # 7. Trích xuất ngày lập đơn chính thức ở chân trang (tránh nhầm với ngày thi / ngày cấp bằng ở thân đơn)
         if form_type != "T10_BANG_DIEM":
             self._extract_document_date_footer(img_pil, structured_result)
 
-        # 8. Quét nhận diện chữ ký phù hợp theo từng loại biểu mẫu (bỏ qua trên T10 Bảng điểm portal)
+        # 8. Quét nhận diện con dấu tròn trước, sau đó quét chữ ký (tránh nhầm mộc thành chữ ký và hỗ trợ chữ ký đè trong mộc T08)
         if cv2 is not None:
+            self._detect_circular_stamps_fallback(img_pil, structured_result, form_type=form_type)
             self._extract_signatures_footer(img_pil, structured_result, table_bottom_y=table_bottom_y, form_type=form_type)
 
         # 9. Tự động suy luận lại loại biểu mẫu nếu bước đầu chưa xác định được
@@ -660,8 +661,8 @@ class DocumentLayoutAndOCR:
                     if score < 0.30 or not self._is_valid_stamp(img_pil, (x0, y0, x1, y1)):
                         continue
                 elif cls_name == "signature":
-                    # Kiểm tra hình dạng, vị trí chân trang và độ tin cậy của chữ ký
-                    if not self._is_valid_signature((x0, y0, x1, y1), score, h_img=h_img):
+                    # Kiểm tra hình dạng, vị trí chân trang, độ tin cậy VÀ nét mực thực tế bên trong hộp (chống false positive chữ in/ô trống)
+                    if not self._is_valid_signature((x0, y0, x1, y1), score, h_img=h_img, img_pil=img_pil):
                         continue
 
                 key = "stamp" if cls_name == "stamp" else "signature"
@@ -746,6 +747,9 @@ class DocumentLayoutAndOCR:
                     rec_text = re.sub(r"^(Lớp|Class)\s*[:.-]?\s*", "", rec_text, flags=re.IGNORECASE).strip()
                 elif cls_name == "faculty":
                     rec_text = re.sub(r"^(Khoa|Khoa\s*\(TT\))\s*[:.-]?\s*", "", rec_text, flags=re.IGNORECASE).strip()
+                    # Sửa lỗi VietOCR hay nhầm dấu '&' thành 'ấ/ầ/ẩ/ẫ/ậ' trong tên khoa (vd: Hóa học & Thực phẩm)
+                    rec_text = re.sub(r"\s+[ấầẩẫậ]\s+", " & ", rec_text)
+                    rec_text = re.sub(r"(H[oó]a\s+h[oọ]c)\s+[^\w\s&]\s+(Th[uự]c\s+ph[aẩ]m)", r"\1 & \2", rec_text, flags=re.IGNORECASE)
                 elif cls_name == "email":
                     # Chuẩn hóa OCR email: OCR thường nhận nhầm @ thành 0 (vd 251455350student... -> @student)
                     rec_text = re.sub(r"(\d+)0(student\.hcmute\.edu\.vn)", r"\1@\2", rec_text)
@@ -827,10 +831,48 @@ class DocumentLayoutAndOCR:
 
         structured_result["courses_table"] = self._group_table_rows(table_records)
 
-    def _is_valid_stamp(self, img_pil, box, min_red_ratio=0.02):
+    @staticmethod
+    def _is_hollow_rect_patch(bw_patch):
+        """Phát hiện khung hình chữ nhật rỗng thẳng đứng/ngang (ví dụ ô vuông checkbox) để tránh nhầm chữ ký/mộc."""
+        if bw_patch is None or bw_patch.size == 0:
+            return False
+        h, w = bw_patch.shape[:2]
+        if h < 12 or w < 12:
+            return False
+        tot = int(np.sum(bw_patch > 0))
+        if tot == 0:
+            return False
+        band = max(2, min(6, min(h, w) // 8))
+        border = np.zeros_like(bw_patch)
+        border[:band, :] = 1
+        border[-band:, :] = 1
+        border[:, :band] = 1
+        border[:, -band:] = 1
+        on_border = int(np.sum((bw_patch > 0) & (border > 0)))
+        top_cov = float(np.mean(np.any(bw_patch[:band, :] > 0, axis=0)))
+        bot_cov = float(np.mean(np.any(bw_patch[-band:, :] > 0, axis=0)))
+        lft_cov = float(np.mean(np.any(bw_patch[:, :band] > 0, axis=1)))
+        rgt_cov = float(np.mean(np.any(bw_patch[:, -band:] > 0, axis=1)))
+        return (on_border / float(tot)) >= 0.70 and min(top_cov, bot_cov, lft_cov, rgt_cov) >= 0.68
+
+    @staticmethod
+    def _box_iou_xyxy(a, b):
+        ix0, iy0 = max(a[0], b[0]), max(a[1], b[1])
+        ix1, iy1 = min(a[2], b[2]), min(a[3], b[3])
+        if ix1 <= ix0 or iy1 <= iy0:
+            return 0.0
+        inter = float((ix1 - ix0) * (iy1 - iy0))
+        area_a = float(max(1, (a[2] - a[0]) * (a[3] - a[1])))
+        area_b = float(max(1, (b[2] - b[0]) * (b[3] - b[1])))
+        return inter / (area_a + area_b - inter)
+
+    def _is_valid_stamp(self, img_pil, box, min_red_ratio=0.035):
         """
-        Kiểm tra mộc đỏ hành chính thật thông qua dải màu đỏ/đỏ cánh sen trong không gian HSV.
-        Loại bỏ 100% các bounding box nhận nhầm trên các khối văn bản đen trắng ở chân trang.
+        Kiểm tra dấu hiệu con dấu tròn hành chính (Stamp Presence):
+        1. Ưu tiên dải màu đỏ/đỏ cánh sen trong không gian HSV + chênh lệch kênh RGB (bản gốc in màu)
+           kèm kiểm tra phân bố mực đều theo góc (>= 7/12 cung tròn).
+        2. Dự phòng nghiêm ngặt cho bản photo đen trắng: yêu cầu đường bao kín hình tròn thực sự
+           (circularity >= 0.76, độ phủ vành >= 10/12 cung, không phải hình chữ nhật/văn bản).
         """
         if cv2 is None:
             return True
@@ -839,35 +881,251 @@ class DocumentLayoutAndOCR:
             w_img, h_img = img_pil.size
             crop = img_pil.crop((max(0, x0), max(0, y0), min(w_img, x1), min(h_img, y1)))
             crop_np = np.array(crop)
-            if crop_np.shape[0] < 10 or crop_np.shape[1] < 10:
+            ch, cw = crop_np.shape[:2]
+            if ch < 24 or cw < 24:
                 return False
+            ar = cw / float(ch)
+            if not (0.68 <= ar <= 1.48) or y0 < int(h_img * 0.28):
+                return False
+
+            # 1. Nhánh bản gốc có màu đỏ (HSV + RGB dominance tránh ám đỏ nền giấy)
             hsv = cv2.cvtColor(crop_np, cv2.COLOR_RGB2HSV)
-            mask1 = cv2.inRange(hsv, np.array([0, 40, 40]), np.array([12, 255, 255]))
-            mask2 = cv2.inRange(hsv, np.array([165, 40, 40]), np.array([180, 255, 255]))
-            red_mask = mask1 | mask2
-            red_ratio = np.sum(red_mask > 0) / float(red_mask.shape[0] * red_mask.shape[1])
-            return red_ratio >= min_red_ratio
+            r_ch = crop_np[:, :, 0].astype(np.int16)
+            g_ch = crop_np[:, :, 1].astype(np.int16)
+            b_ch = crop_np[:, :, 2].astype(np.int16)
+            mask1 = cv2.inRange(hsv, np.array([0, 40, 45]), np.array([12, 255, 255]))
+            mask2 = cv2.inRange(hsv, np.array([162, 40, 45]), np.array([180, 255, 255]))
+            red_mask = (mask1 | mask2) & (((r_ch - g_ch >= 20) & (r_ch - b_ch >= 16)).astype(np.uint8) * 255)
+            red_ratio = float(np.mean(red_mask > 0))
+            if red_ratio >= min_red_ratio:
+                yy, xx = np.ogrid[:ch, :cw]
+                ang = (np.arctan2(yy - ch / 2.0, xx - cw / 2.0) + np.pi) / (2.0 * np.pi) * 12
+                cov = sum(1 for s in range(12) if np.any((red_mask > 0) & (ang >= s) & (ang < s + 1)))
+                if cov >= 7:
+                    return True
+
+            # 2. Nhánh dự phòng bản photo đen trắng: chỉ chấp nhận đường bao tròn khép kín (Connected Component)
+            gray = cv2.cvtColor(crop_np, cv2.COLOR_RGB2GRAY)
+            bw = cv2.adaptiveThreshold(~gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 25, -10)
+            bw = cv2.bitwise_or(bw, (gray < 140).astype(np.uint8) * 255)
+            if self._is_hollow_rect_patch(bw):
+                return False
+            closed = cv2.morphologyEx(bw, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
+            cnts, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            for c in cnts:
+                cx, cy, cbw, cbh = cv2.boundingRect(c)
+                if cbw < cw * 0.55 or cbh < ch * 0.55:
+                    continue
+                c_area = cv2.contourArea(c)
+                c_peri = cv2.arcLength(c, True)
+                if c_peri <= 0:
+                    continue
+                circ = 4.0 * np.pi * c_area / (c_peri * c_peri)
+                (_, _), enc_r = cv2.minEnclosingCircle(c)
+                enc_fill = c_area / float(np.pi * enc_r * enc_r + 1e-6)
+                if circ >= 0.68 and enc_fill >= 0.74:
+                    sub = bw[cy:cy + cbh, cx:cx + cbw]
+                    yy, xx = np.ogrid[:cbh, :cbw]
+                    r_est = min(cbw, cbh) * 0.47
+                    dist = np.sqrt((xx - cbw / 2.0) ** 2 + (yy - cbh / 2.0) ** 2)
+                    ring = (dist >= r_est * 0.78) & (dist <= r_est * 1.10)
+                    ang = (np.arctan2(yy - cbh / 2.0, xx - cbw / 2.0) + np.pi) / (2.0 * np.pi) * 12
+                    cov = sum(1 for s in range(12) if np.any((sub > 0) & ring & (ang >= s) & (ang < s + 1)))
+                    if cov >= 10:
+                        return True
+            return False
         except Exception:
+            return False
+
+    def _detect_circular_stamps_fallback(self, img_pil, structured_result, form_type=None):
+        """
+        Quét bổ sung phát hiện dấu hiệu con dấu tròn:
+        1. Quét cụm mực đỏ/đỏ cánh sen hình tròn (chống bỏ sót khi YOLO không bắt đủ 2 mộc, 0% FP khi xóa mộc).
+        2. Nếu không có mộc đỏ, quét đường bao tròn khép kín (Connected Component Circular Ring) cho bản
+           photo đen trắng / mộc in mờ — thay thế hoàn toàn HoughCircles vốn gây dương tính giả trên chữ in.
+        """
+        if cv2 is None or form_type in ("T01_DIEM_I", "T10_BANG_DIEM"):
+            return
+
+        w_img, h_img = img_pil.size
+        scale = w_img / 2480.0
+        start_y = int(h_img * 0.30)
+        end_y = int(h_img * 0.96)
+        if end_y <= start_y + 60:
+            return
+
+        existing_stamps = [d["box"] for d in structured_result.get("raw_detections", []) if d.get("class_name") == "stamp"]
+        if len(existing_stamps) >= 2:
+            return
+
+        roi_np = np.array(img_pil)[start_y:end_y, :]
+        hsv = cv2.cvtColor(roi_np, cv2.COLOR_RGB2HSV)
+        r_ch = roi_np[:, :, 0].astype(np.int16)
+        g_ch = roi_np[:, :, 1].astype(np.int16)
+        b_ch = roi_np[:, :, 2].astype(np.int16)
+
+        def _add_stamp(abs_box, label_txt, conf_val):
+            for eb in existing_stamps:
+                if self._box_iou_xyxy(abs_box, eb) >= 0.20:
+                    return False
+                # Khoảng cách tâm gần nhau
+                ecx, ecy = (eb[0] + eb[2]) / 2.0, (eb[1] + eb[3]) / 2.0
+                acx, acy = (abs_box[0] + abs_box[2]) / 2.0, (abs_box[1] + abs_box[3]) / 2.0
+                if abs(acx - ecx) < int(85 * scale) and abs(acy - ecy) < int(85 * scale):
+                    return False
+            existing_stamps.append(abs_box)
+            structured_result["raw_detections"].append({
+                "class_name": "stamp",
+                "confidence": conf_val,
+                "box": abs_box,
+                "text": label_txt,
+            })
             return True
 
-    def _is_valid_signature(self, box, score, min_conf=0.25, h_img=None):
+        found_any = 0
+        # Nhánh 1: Phát hiện cụm con dấu màu đỏ/cánh sen trực tiếp
+        m1 = cv2.inRange(hsv, np.array([0, 40, 45]), np.array([12, 255, 255]))
+        m2 = cv2.inRange(hsv, np.array([162, 40, 45]), np.array([180, 255, 255]))
+        red_mask = (m1 | m2) & (((r_ch - g_ch >= 22) & (r_ch - b_ch >= 18)).astype(np.uint8) * 255)
+        k_rad = max(7, int(17 * scale))
+        if k_rad % 2 == 0:
+            k_rad += 1
+        red_dil = cv2.dilate(red_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_rad, k_rad)))
+        cnts, _ = cv2.findContours(red_dil, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        min_d = max(40, int(90 * scale))
+        max_d = max(180, int(380 * scale))
+        for c in cnts:
+            if len(existing_stamps) >= 2:
+                break
+            x, y, bw, bh = cv2.boundingRect(c)
+            if not (min_d <= bw <= max_d and min_d <= bh <= max_d):
+                continue
+            ar = bw / float(bh)
+            if not (0.72 <= ar <= 1.40):
+                continue
+            sub_red = red_mask[y:y + bh, x:x + bw]
+            red_ratio = float(np.mean(sub_red > 0))
+            red_px = int(np.sum(sub_red > 0))
+            if red_ratio < 0.04 or red_px < max(120, int(600 * scale * scale)):
+                continue
+            yy, xx = np.ogrid[:bh, :bw]
+            ang = (np.arctan2(yy - bh / 2.0, xx - bw / 2.0) + np.pi) / (2.0 * np.pi) * 12
+            cov = sum(1 for s in range(12) if np.any((sub_red > 0) & (ang >= s) & (ang < s + 1)))
+            if cov >= 8:
+                if _add_stamp([int(x), int(y + start_y), int(x + bw), int(y + bh + start_y)], "[MỘC DẤU ĐỎ]", 0.90):
+                    found_any += 1
+
+        # Nhánh 2: Dự phòng bản photo đen trắng / mộc đỏ phai màu bằng Connected-Component Circular Ring
+        # (chạy khi chưa đủ 2 mộc để bắt nốt con dấu thứ 2 bị mờ trên T03/T08 mà không đếm trùng mộc đã có)
+        if len(existing_stamps) < 2:
+            gray = cv2.cvtColor(roi_np, cv2.COLOR_RGB2GRAY)
+            bw = cv2.adaptiveThreshold(~gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 25, -10)
+            bw = cv2.bitwise_or(bw, (gray < 140).astype(np.uint8) * 255)
+            hk = cv2.getStructuringElement(cv2.MORPH_RECT, (max(35, int(75 * scale)), 1))
+            vk = cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(35, int(75 * scale))))
+            bw = cv2.subtract(bw, cv2.dilate(cv2.erode(bw, hk), hk))
+            bw = cv2.subtract(bw, cv2.dilate(cv2.erode(bw, vk), vk))
+            kc = max(5, int(round(7 * scale)))
+            if kc % 2 == 0:
+                kc += 1
+            closed = cv2.morphologyEx(bw, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kc, kc)))
+            cnts, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            for c in cnts:
+                if len(existing_stamps) >= 2:
+                    break
+                x, y, bw_c, bh_c = cv2.boundingRect(c)
+                nw, nh = bw_c / scale, bh_c / scale
+                if not (95 <= nw <= 340 and 95 <= nh <= 340):
+                    continue
+                ar = bw_c / float(bh_c)
+                if not (0.76 <= ar <= 1.30):
+                    continue
+                c_area = cv2.contourArea(c)
+                c_peri = cv2.arcLength(c, True)
+                if c_peri <= 0:
+                    continue
+                circ = 4.0 * np.pi * c_area / (c_peri * c_peri)
+                (_, _), enc_r = cv2.minEnclosingCircle(c)
+                enc_fill = c_area / float(np.pi * enc_r * enc_r + 1e-6)
+                if circ < 0.68 or enc_fill < 0.74:
+                    continue
+                sub_bw = bw[y:y + bh_c, x:x + bw_c]
+                if self._is_hollow_rect_patch(sub_bw):
+                    continue
+                yy, xx = np.ogrid[:bh_c, :bw_c]
+                r_est = min(bw_c, bh_c) * 0.47
+                dist = np.sqrt((xx - bw_c / 2.0) ** 2 + (yy - bh_c / 2.0) ** 2)
+                ring = (dist >= r_est * 0.78) & (dist <= r_est * 1.10)
+                ang = (np.arctan2(yy - bh_c / 2.0, xx - bw_c / 2.0) + np.pi) / (2.0 * np.pi) * 12
+                cov = sum(1 for s in range(12) if np.any((sub_bw > 0) & ring & (ang >= s) & (ang < s + 1)))
+                ring_ink = float(np.mean(sub_bw[ring] > 0)) if np.any(ring) else 0.0
+                fill = float(np.mean(sub_bw > 0))
+                if cov >= 10 and (0.10 <= ring_ink <= 0.75) and (0.08 <= fill <= 0.48):
+                    if _add_stamp([int(x), int(y + start_y), int(x + bw_c), int(y + bh_c + start_y)], "[CON DẤU TRÒN]", 0.80):
+                        found_any += 1
+
+        total_st = len([d for d in structured_result["raw_detections"] if d.get("class_name") == "stamp"])
+        structured_result["verification"]["stamp_count"] = total_st
+        structured_result["verification"]["has_stamp"] = (total_st > 0)
+
+    def _is_valid_signature(self, box, score, min_conf=0.25, h_img=None, img_pil=None):
         """
-        Kiểm tra tính hợp lệ của chữ ký:
-        - Tỷ lệ khung hình và độ tin cậy tối thiểu.
-        - Bỏ qua phần tiêu đề trang (y < 0.28 * H) để tránh false positive trên quốc hiệu/tiêu đề,
-          nhưng chấp nhận vùng y >= 0.30 * H vì các mẫu đơn ngắn (T02, T03, T06, T07, T08, T09)
-          có vùng ký tên nằm từ 34% đến 65% chiều cao trang.
+        Kiểm tra tính hợp lệ của vùng chữ ký YOLO:
+        - Tỷ lệ khung hình, độ tin cậy, loại bỏ vùng tiêu đề (y < 28%) và dòng footer ISO (y > 92%).
+        - Nếu có ảnh gốc (`img_pil`), xác minh thực sự có nét mực chữ ký liền mạch (mực xanh/tím
+          hoặc thành phần liên thông viết tay đủ lớn) để loại bỏ 100% false positive trên ô trắng/chữ in.
         """
-        x0, y0, x1, y1 = box
+        x0, y0, x1, y1 = map(int, box)
         bw, bh = x1 - x0, y1 - y0
         if bh <= 0 or bw <= 0:
             return False
         ar = bw / float(bh)
-        if ar < 0.5 or ar > 6.5:
+        if ar < 0.55 or ar > 5.8:
             return False
-        if h_img is not None and y0 < int(h_img * 0.28):
+        if h_img is not None:
+            if y0 < int(h_img * 0.28) or y0 > int(h_img * 0.91):
+                return False
+        if score < min_conf:
             return False
-        return score >= min_conf
+
+        if img_pil is not None and cv2 is not None:
+            try:
+                w_img, hi = img_pil.size
+                scale = w_img / 2480.0
+                crop = img_pil.crop((max(0, x0), max(0, y0), min(w_img, x1), min(hi, y1)))
+                crop_np = np.array(crop)
+                ch, cw = crop_np.shape[:2]
+                if ch < 12 or cw < 20:
+                    return False
+                r_ch = crop_np[:, :, 0].astype(np.int16)
+                g_ch = crop_np[:, :, 1].astype(np.int16)
+                b_ch = crop_np[:, :, 2].astype(np.int16)
+                # Loại trừ nếu bên trong chỉ là mộc đỏ không có chữ ký xanh/đen
+                red_px = ((r_ch - g_ch >= 22) & (r_ch - b_ch >= 18) & (r_ch >= 90)).astype(np.uint8) * 255
+                blue_px = ((b_ch - r_ch >= 18) & (b_ch - g_ch >= 8) & (b_ch >= 55) & (r_ch < 210)).astype(np.uint8) * 255
+                if int(np.sum(blue_px > 0)) >= max(30, int(120 * scale * scale)):
+                    return True
+                gray = cv2.cvtColor(crop_np, cv2.COLOR_RGB2GRAY)
+                bw_g = cv2.adaptiveThreshold(~gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 25, -14)
+                bw_m = cv2.bitwise_or(bw_g, (gray < 95).astype(np.uint8) * 255)
+                bw_m = cv2.subtract(bw_m, cv2.dilate(red_px, np.ones((5, 5), np.uint8)))
+                if self._is_hollow_rect_patch(bw_m):
+                    return False
+                kc = max(3, int(round(3 * scale)))
+                if kc % 2 == 0:
+                    kc += 1
+                cl = cv2.morphologyEx(bw_m, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kc, kc)))
+                num_l, _, stats, _ = cv2.connectedComponentsWithStats(cl, connectivity=8)
+                for idx_c in range(1, num_l):
+                    _, _, sw, sh, sa = stats[idx_c]
+                    nw, nh = sw / scale, sh / scale
+                    sfill = sa / float(max(1, sw * sh))
+                    if nw >= 50 and nh >= 34 and 0.06 <= sfill <= 0.50:
+                        return True
+                return False
+            except Exception:
+                return False
+        return True
 
     def _segment_text_phrases(self, crop_pil, gap_w=16, min_w=14, min_h=8, max_h=90, remove_lines=True, dark_thresh=None):
         """
@@ -1025,10 +1283,11 @@ class DocumentLayoutAndOCR:
             return
         w_img, h_img = img_pil.size
 
-        # Loại bỏ chữ ký giả nằm đè lên các ô bảng / trường văn bản đã nhận diện
+        # Loại bỏ chữ ký giả nằm đè lên các ô bảng / trường định danh đã nhận diện
+        # (không đưa 'date' vào danh sách chặn vì YOLO trên ảnh camera T04 hay bắt nhầm vùng ký dưới ngày thành 'date')
         non_sig_boxes = [
             d["box"] for d in structured_result.get("raw_detections", [])
-            if d.get("class_name") not in ("signature", "stamp")
+            if d.get("class_name") not in ("signature", "stamp", "date")
         ]
 
         def _overlaps_text_box(b):
@@ -1045,76 +1304,149 @@ class DocumentLayoutAndOCR:
         ]
 
         high_sig_forms = {"T02_HOC_2CTDT", "T03_CHUYEN_HE", "T06_BAN_SAO_SO_GOC", "T07_CHUYEN_DIEM_NN", "T08_THAY_THE_MON", "T09_MIEN_THI"}
-        if form_type in high_sig_forms:
-            base_y = int(h_img * 0.33)
+        if form_type == "T02_HOC_2CTDT":
+            # T02 không có bảng, toàn bộ đoạn văn thân đơn nằm ở 20%–55%, vùng ký luôn nằm từ 56%–89%
+            start_y = int(h_img * 0.54)
+            end_y = int(h_img * 0.89)
+        elif form_type in high_sig_forms:
+            base_y = int(h_img * 0.31)
             if table_bottom_y is not None:
                 start_y = max(base_y, table_bottom_y + int(h_img * 0.02))
             else:
                 start_y = base_y
+            # Loại bỏ dải chân trang ISO (BM10/QT-PĐT... Trang 1/1 ở 91%–96%)
+            end_y = int(h_img * 0.89)
         else:
-            start_y = max(int(h_img * 0.68), (table_bottom_y + int(h_img * 0.06)) if table_bottom_y else int(h_img * 0.68))
+            start_y = max(int(h_img * 0.66), (table_bottom_y + int(h_img * 0.04)) if table_bottom_y else int(h_img * 0.66))
+            end_y = int(h_img * 0.92)
 
-        end_y = int(h_img * 0.94)
         if start_y >= end_y - 30:
             sig_count = len([d for d in structured_result["raw_detections"] if d["class_name"] == "signature"])
             structured_result["verification"]["signature_count"] = sig_count
             structured_result["verification"]["has_signature"] = (sig_count > 0)
             return
 
-        margin_x = max(20, int(w_img * 0.04))
+        scale = w_img / 2480.0
+        margin_x = max(20, int(w_img * 0.03))
         footer_np = np.array(img_pil)[start_y:end_y, margin_x:w_img - margin_x]
         gray = cv2.cvtColor(footer_np, cv2.COLOR_RGB2GRAY)
-        bw = cv2.adaptiveThreshold(~gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY, 15, -2)
 
-        # Loại bỏ các đường kẻ ngang dài (dòng phân cách / dòng chấm)
-        h_k = cv2.getStructuringElement(cv2.MORPH_RECT, (40, 1))
-        lines = cv2.morphologyEx(bw, cv2.MORPH_OPEN, h_k)
-        bw_clean = cv2.subtract(bw, lines)
+        # Nhị phân hóa nét mực (không dùng dilate ngang 14x7 để tuyệt đối không gộp chữ in thành khối chữ ký!)
+        bw_g = cv2.adaptiveThreshold(~gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 25, -14)
+        bw = cv2.bitwise_or(bw_g, (gray < 95).astype(np.uint8) * 255)
 
-        # Phát hiện thêm mực xanh/tím của chữ ký bút bi (ngay cả khi đè lên chữ in mờ hoặc mộc)
-        hsv = cv2.cvtColor(footer_np, cv2.COLOR_RGB2HSV)
-        blue_ink = cv2.inRange(hsv, np.array([95, 45, 35]), np.array([140, 255, 235]))
+        r_ch = footer_np[:, :, 0].astype(np.int16)
+        g_ch = footer_np[:, :, 1].astype(np.int16)
+        b_ch = footer_np[:, :, 2].astype(np.int16)
 
-        # Gom các nét bút thành cụm chữ ký theo kích thước tương đối theo độ phân giải ảnh
-        k = cv2.getStructuringElement(cv2.MORPH_RECT, (14, 7))
-        clustered = cv2.dilate(bw_clean | blue_ink, k)
+        # Tách riêng pixel mực đỏ con dấu (chỉ giãn nhẹ 5x5) để giữ nguyên nét chữ ký xanh/đen nếu ký đè lên mộc
+        red_px = ((r_ch - g_ch >= 22) & (r_ch - b_ch >= 18) & (r_ch >= 90)).astype(np.uint8) * 255
+        bw_clean = cv2.subtract(bw, cv2.dilate(red_px, np.ones((5, 5), np.uint8)))
 
-        contours, _ = cv2.findContours(clustered, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        # Loại bỏ các đường kẻ thẳng dài (viền bảng, dòng kẻ, gạch chân >= 115px để không cắt đứt nét gạch chân chữ ký)
+        hk = cv2.getStructuringElement(cv2.MORPH_RECT, (max(55, int(115 * scale)), 1))
+        vk = cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(55, int(115 * scale))))
+        bw_clean = cv2.subtract(bw_clean, cv2.dilate(cv2.erode(bw_clean, hk), hk))
+        bw_clean = cv2.subtract(bw_clean, cv2.dilate(cv2.erode(bw_clean, vk), vk))
+
+        # Chỉ dùng phép đóng cực nhỏ (3x3) nối vết đứt nét bút 1–2px, tuyệt đối KHÔNG nối các chữ in rời nhau
+        kc = max(3, int(round(3 * scale)))
+        if kc % 2 == 0:
+            kc += 1
+        closed = cv2.morphologyEx(bw_clean, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kc, kc)))
+
+        # Mực bút bi xanh/tím thực sự (loại bỏ ám xanh bóng đổ xám bằng ngưỡng chênh lệch B - R >= 18)
+        blue_px = ((b_ch - r_ch >= 18) & (b_ch - g_ch >= 8) & (b_ch >= 55) & (r_ch < 210)).astype(np.uint8) * 255
+
+        stamp_boxes = [d["box"] for d in structured_result["raw_detections"] if d.get("class_name") == "stamp"]
         existing_sig_boxes = [d["box"] for d in structured_result["raw_detections"] if d["class_name"] == "signature"]
 
-        scale = w_img / 2480.0
-        min_w_c, max_w_c = max(25, int(45 * scale)), max(180, int(340 * scale))
-        min_h_c, max_h_c = max(14, int(22 * scale)), max(90, int(160 * scale))
+        def _append_sig(abs_box, conf_val=0.85):
+            if _overlaps_text_box(abs_box):
+                return
+            acx, acy = (abs_box[0] + abs_box[2]) / 2.0, (abs_box[1] + abs_box[3]) / 2.0
+            for eb in existing_sig_boxes:
+                if self._box_iou_xyxy(abs_box, eb) >= 0.12:
+                    return
+                if (eb[0] - 15 <= acx <= eb[2] + 15) and (eb[1] - 15 <= acy <= eb[3] + 15):
+                    return
+                ecx, ecy = (eb[0] + eb[2]) / 2.0, (eb[1] + eb[3]) / 2.0
+                if abs(acx - ecx) < int(95 * scale) and abs(acy - ecy) < int(60 * scale):
+                    return
+            existing_sig_boxes.append(abs_box)
+            structured_result["raw_detections"].append({
+                "class_name": "signature",
+                "confidence": conf_val,
+                "box": abs_box,
+                "text": "[CHỮ KÝ]"
+            })
 
-        for c in contours:
-            x, y, bw_c, bh_c = cv2.boundingRect(c)
-            if min_w_c <= bw_c <= max_w_c and min_h_c <= bh_c <= max_h_c and 0.7 <= (bw_c / float(bh_c)) <= 5.5:
-                sub_gray = gray[y:y + bh_c, x:x + bw_c]
-                sub_blue = blue_ink[y:y + bh_c, x:x + bw_c]
-                ink_ratio = float(np.mean(sub_gray < 155))
-                blue_ratio = float(np.mean(sub_blue > 0))
-                # Chữ ký thật: có mực xanh bút bi HOẶC dạng khối nét bút (khác dòng chữ in mảnh ngang)
-                is_handwritten = (blue_ratio >= 0.03) or (0.06 <= ink_ratio <= 0.45 and bh_c >= max(18, int(28 * scale)))
-                if is_handwritten:
-                    abs_box = [x + margin_x, y + start_y, x + margin_x + bw_c, y + start_y + bh_c]
-                    if _overlaps_text_box(abs_box):
+        # 1. Phát hiện thành phần liên thông nét bút viết tay liền mạch (Raw Cursive Connected Components)
+        roi_h_c, roi_w_c = bw_clean.shape[:2]
+        num_labels, _, stats, _ = cv2.connectedComponentsWithStats(closed, connectivity=8)
+        for i in range(1, num_labels):
+            cx, cy, bw_c, bh_c, area = stats[i]
+            nw, nh = bw_c / scale, bh_c / scale
+            ar = bw_c / float(max(1, bh_c))
+            fill = area / float(max(1, bw_c * bh_c))
+            if not (0.75 <= ar <= 4.8 and 0.07 <= fill <= 0.48):
+                continue
+            sub_bw = bw_clean[cy:cy + bh_c, cx:cx + bw_c]
+            if self._is_hollow_rect_patch(sub_bw):
+                continue
+            sub_blue = float(np.mean(blue_px[cy:cy + bh_c, cx:cx + bw_c] > 0))
+            # Chữ in Times New Roman đơn lẻ có nh <= 40px và luôn nằm trong dòng chữ dày đặc (side_cov cao).
+            # Với chữ ký viết tay mực đen đứng cô lập trong khoảng trắng dưới mục ký tên (như ảnh chụp camera có viền bàn),
+            # cho phép kích thước chuẩn hóa nhỏ hơn một chút (nw >= 52, nh >= 32) khi hai bên hoàn toàn trống (side_cov < 0.12).
+            is_blue_sig = (sub_blue >= 0.05) and (nw >= 50 and nh >= 32 and nw <= 420 and nh <= 180)
+            is_black_std = (nw >= 60 and nh >= 38 and nw <= 420 and nh <= 155)
+            is_black_small = (nw >= 52 and nh >= 32 and nw <= 420 and nh <= 155 and ar >= 1.0 and 0.07 <= fill <= 0.36)
+            if not (is_blue_sig or is_black_std or is_black_small):
+                continue
+            # Với nét mực đen, loại bỏ các cụm chữ in dính nhau nằm ngay trong một dòng văn bản dày đặc (ảnh chụp nghiêng)
+            if not is_blue_sig:
+                gap_in = max(6, int(10 * scale))
+                span_side = max(30, int(65 * scale))
+                l0, l1 = max(0, cx - span_side), max(0, cx - gap_in)
+                r0, r1 = min(roi_w_c, cx + bw_c + gap_in), min(roi_w_c, cx + bw_c + span_side)
+                l_cov = float(np.mean(np.any(bw_clean[cy:cy + bh_c, l0:l1] > 0, axis=0))) if l1 > l0 + 8 else 0.0
+                r_cov = float(np.mean(np.any(bw_clean[cy:cy + bh_c, r0:r1] > 0, axis=0))) if r1 > r0 + 8 else 0.0
+                side_max = max(l_cov, r_cov)
+                # Chữ ký cỡ nhỏ chỉ chấp nhận khi đứng hoàn toàn cô lập trên nền giấy trống (side_max < 0.12)
+                if is_black_std:
+                    if side_max >= 0.42:
                         continue
-                    # Bỏ qua các nhãn tiêu đề ngắn in trên dòng chữ ký nếu không có mực xanh và nằm quá hẹp
-                    if blue_ratio < 0.02 and bw_c > int(220 * scale) and bh_c < int(42 * scale):
+                else:
+                    if side_max >= 0.12:
                         continue
-                    overlap = False
-                    for eb in existing_sig_boxes:
-                        if abs(abs_box[0] - eb[0]) < int(45 * scale) and abs(abs_box[1] - eb[1]) < int(40 * scale):
-                            overlap = True
-                            break
-                    if not overlap:
-                        existing_sig_boxes.append(abs_box)
-                        structured_result["raw_detections"].append({
-                            "class_name": "signature",
-                            "confidence": 0.85,
-                            "box": abs_box,
-                            "text": "[CHỮ KÝ]"
-                        })
+            abs_box = [int(cx + margin_x), int(cy + start_y), int(cx + margin_x + bw_c), int(cy + start_y + bh_c)]
+            # Tránh đếm nhầm bản thân con dấu đen trắng là chữ ký
+            if any(self._box_iou_xyxy(abs_box, sb) >= 0.30 for sb in stamp_boxes):
+                continue
+            _append_sig(abs_box, conf_val=0.85)
+
+        # 2. Kiểm tra riêng chữ ký xanh/đen ký đè bên trong con dấu đỏ (đặc thù Trưởng khoa trên T08)
+        for sb in stamp_boxes:
+            sx0, sy0, sx1, sy1 = max(0, sb[0]), max(0, sb[1]), min(w_img, sb[2]), min(h_img, sb[3])
+            if sx1 - sx0 < 30 or sy1 - sy0 < 30:
+                continue
+            sp = np.array(img_pil.crop((sx0, sy0, sx1, sy1)))
+            sr = sp[:, :, 0].astype(np.int16)
+            sg = sp[:, :, 1].astype(np.int16)
+            sb_c = sp[:, :, 2].astype(np.int16)
+            # Chỉ xét khi bản thân con dấu có màu đỏ (mộc đỏ thật) và bên trong có nét mực xanh/đen ký đè
+            s_red = int(np.sum((sr - sg >= 22) & (sr - sb_c >= 18) & (sr >= 90)))
+            if s_red < max(100, int(400 * scale * scale)):
+                continue
+            s_sig_mask = (((sb_c - sr >= 14) & (sb_c >= 50) & (sr < 180)) | ((sr < 95) & (sg < 95) & (sb_c < 130) & (sr - sb_c < 12))).astype(np.uint8) * 255
+            if int(np.sum(s_sig_mask > 0)) >= max(90, int(350 * scale * scale)):
+                s_dil = cv2.dilate(s_sig_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (max(5, int(9 * scale)), max(5, int(9 * scale)))))
+                scnts, _ = cv2.findContours(s_dil, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                for sc in scnts:
+                    scx, scy, scw, sch = cv2.boundingRect(sc)
+                    if scw / scale >= 55 and sch / scale >= 28:
+                        _append_sig([int(sx0 + scx), int(sy0 + scy), int(sx0 + scx + scw), int(sy0 + scy + sch)], conf_val=0.85)
+                        break
 
         sig_count = len([d for d in structured_result["raw_detections"] if d["class_name"] == "signature"])
         structured_result["verification"]["signature_count"] = sig_count
@@ -1384,6 +1716,143 @@ class DocumentLayoutAndOCR:
             return None, False
         return cell_pil.crop((x0, y0, x1, y1)), True
 
+    def _detect_transcript_vertical_gridlines(self, gray_full, hdr_y0, hdr_y1, w_img, h_img):
+        """
+        Tự động xác định 11 ranh giới đường kẻ dọc [v0..v10] của bảng điểm 10 cột HCMUTE
+        (STT | Mã | Tên | Số TC | Điểm 10 | Điểm 4 | Điểm chữ | Kết quả | Ghi chú | Chi tiết)
+        bằng Sobel X + mở hình thái dọc trong trang đầu tiên dưới thanh header.
+        Trả về list 11 tọa độ X tăng dần hoặc None nếu không đủ tin cậy.
+        """
+        if cv2 is None or w_img < 200:
+            return None
+        hdr = gray_full[hdr_y0:hdr_y1, :]
+        if hdr.size == 0:
+            return None
+
+        col_p15 = np.percentile(hdr, 15, axis=0)
+        dark_cols = np.where(col_p15 < min(175.0, float(np.median(col_p15)) + 45.0))[0]
+        spans = []
+        if len(dark_cols):
+            cs = cp = int(dark_cols[0])
+            for c in dark_cols[1:]:
+                c = int(c)
+                if c - cp <= max(10, int(w_img * 0.008)):
+                    cp = c
+                else:
+                    spans.append((cs, cp + 1))
+                    cs = cp = c
+            spans.append((cs, cp + 1))
+        tx0, tx1 = max(spans, key=lambda s: s[1] - s[0]) if spans else (0, w_img - 1)
+        if (tx1 - tx0) < w_img * 0.45:
+            tx0, tx1 = int(w_img * 0.03), int(w_img * 0.97)
+
+        # Giới hạn phân tích trong trang đầu tiên (trước header trang kế tiếp nếu là ảnh ghép nhiều trang)
+        y_start = min(h_img - 1, hdr_y1)
+        y_end = min(h_img, y_start + max(400, int((tx1 - tx0) * 1.15)))
+        if y_end - y_start > 250:
+            band_means = np.mean(gray_full[y_start:y_end, tx0:tx1], axis=1)
+            dark_sec = np.where(band_means[120:] < 145.0)[0]
+            if len(dark_sec) >= 12:
+                run = 1
+                for k in range(1, len(dark_sec)):
+                    if dark_sec[k] - dark_sec[k - 1] <= 3:
+                        run += 1
+                        if run >= 12:
+                            cand_end = y_start + 120 + int(dark_sec[k - run + 1]) - 5
+                            if cand_end > y_start + 180:
+                                y_end = cand_end
+                            break
+                    else:
+                        run = 1
+
+        body = gray_full[y_start:y_end, :]
+        if body.shape[0] < 60:
+            return None
+
+        gx = np.abs(cv2.Sobel(body, cv2.CV_32F, 1, 0, ksize=3))
+        gx_d = cv2.dilate(gx, cv2.getStructuringElement(cv2.MORPH_RECT, (3, 1)))
+        vk_h = max(24, min(40, int(body.shape[0] * 0.03)))
+        go = cv2.morphologyEx(gx_d, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, vk_h)))
+        prof = cv2.GaussianBlur(np.mean(go, axis=0).reshape(1, -1).astype(np.float32), (9, 1), 0).ravel()
+
+        rad = max(8, int(w_img * 0.008))
+        min_sep = max(16, int(w_img * 0.015))
+        peaks = []
+        for x in range(max(2, tx0 - int(w_img * 0.02)), min(w_img - 2, tx1 + int(w_img * 0.02))):
+            val = float(prof[x])
+            if val > 3.0 and val >= float(np.max(prof[max(0, x - rad):min(w_img, x + rad + 1)])):
+                if not peaks or (x - peaks[-1][0]) >= min_sep:
+                    peaks.append((x, val))
+                elif val > peaks[-1][1]:
+                    peaks[-1] = (x, val)
+
+        if len(peaks) < 4:
+            return None
+
+        def _best_peak(x_lo, x_hi, x_ref=None):
+            cands = [(px, pv) for px, pv in peaks if x_lo <= px <= x_hi]
+            if not cands:
+                return None
+            if x_ref is None:
+                return max(cands, key=lambda t: t[1])[0]
+            tol = max(12.0, (x_hi - x_lo) * 0.5)
+            return max(cands, key=lambda t: t[1] * max(0.35, 1.0 - 0.5 * abs(t[0] - x_ref) / tol))[0]
+
+        v0 = _best_peak(tx0 - w_img * 0.025, tx0 + w_img * 0.025, tx0)
+        v0 = v0 if v0 is not None else tx0
+        v10 = _best_peak(tx1 - w_img * 0.025, tx1 + w_img * 0.025, tx1)
+        v10 = v10 if v10 is not None else tx1
+        tw = v10 - v0
+        if tw < w_img * 0.45:
+            return None
+
+        v1 = _best_peak(v0 + 0.030 * tw, v0 + 0.095 * tw, v0 + 0.055 * tw)
+        if v1 is None:
+            v1 = int(round(v0 + 0.055 * tw))
+        v2 = _best_peak(max(v1 + 0.065 * tw, v0 + 0.120 * tw), v0 + 0.255 * tw)
+        if v2 is None:
+            v2 = int(round(v0 + 0.185 * tw))
+
+        # Căn 7 ranh giới phải (v3..v9) dựa theo tương quan tỷ lệ các cột số hẹp + khớp đỉnh Sobel cục bộ
+        rel_right = [0.0, 0.119, 0.288, 0.442, 0.592, 0.736, 0.878]
+        min_wr = max(0.38 * tw, v10 - (v2 + 0.48 * tw))
+        max_wr = min(0.70 * tw, v10 - (v2 + 0.105 * tw))
+        if max_wr <= min_wr:
+            return None
+
+        best_score, best_wr = -1e9, 0.55 * tw
+        win_r = max(6, int(tw * 0.015))
+        for wr in np.linspace(min_wr, max_wr, 80):
+            sc = 0.0
+            for idx, rf in enumerate(rel_right):
+                xp = int(round(v10 - (1.0 - rf) * wr))
+                lo = max(0, xp - win_r)
+                hi = min(w_img, xp + win_r + 1)
+                if hi > lo:
+                    wt = 1.3 if idx in (3, 5, 6) else 1.0
+                    sc += wt * float(np.max(prof[lo:hi]))
+            if sc > best_score:
+                best_score, best_wr = sc, float(wr)
+
+        if best_score < 20.0:
+            return None
+
+        v_right = []
+        snap_r = 0.032 * tw
+        for i, rf in enumerate(rel_right):
+            x_pred = v10 - (1.0 - rf) * best_wr
+            lo = max(v2 + 0.08 * tw if i == 0 else v_right[-1] + 0.042 * tw, x_pred - snap_r)
+            hi = min(v10 - (7 - i) * 0.042 * tw, x_pred + snap_r)
+            p_best = _best_peak(lo, hi, x_pred) if hi > lo else None
+            if p_best is None:
+                p_best = int(round(min(max(x_pred, lo), hi))) if hi > lo else int(round(x_pred))
+            v_right.append(int(p_best))
+
+        vlines = [int(v0), int(v1), int(v2)] + v_right + [int(v10)]
+        if len(vlines) != 11 or any(vlines[i] >= vlines[i + 1] - 6 for i in range(10)):
+            return None
+        return vlines
+
     def _extract_transcript_portal(self, img_pil, structured_result):
         """
         Trích xuất chính xác bảng điểm Cổng thông tin đào tạo (T10_BANG_DIEM), hỗ trợ cả ảnh
@@ -1401,33 +1870,63 @@ class DocumentLayoutAndOCR:
             n = unicodedata.normalize("NFD", str(s)).lower()
             return "".join(c for c in n if unicodedata.category(c) != "Mn").replace("đ", "d").replace("Đ", "D")
 
-        # 1. Tìm thanh tiêu đề cột màu xanh đậm ("STT | Mã môn học | Tên môn học | Số TC | Điểm hệ 10 | Điểm hệ 4 | Điểm chữ")
-        search_top = int(h_img * 0.05)
-        search_bot = min(int(h_img * 0.35), 1000)
-        sub_bgr_blue = img_np[search_top:search_bot, :, 2].astype(np.int16) - img_np[search_top:search_bot, :, 0].astype(np.int16)
-        sub_bright = np.mean(img_np[search_top:search_bot], axis=2)
+        # 1. Tìm thanh tiêu đề cột ("STT | Mã môn học | Tên môn học | Số TC | Điểm hệ 10 | Điểm hệ 4 | Điểm chữ")
+        # Hỗ trợ cả ảnh chụp màn hình màu (xanh navy) lẫn bản in laser đen trắng chụp điện thoại (thanh xám đậm)
+        search_top = int(w_img * 0.08)
+        search_bot = min(h_img, max(1000, int(w_img * 1.05)))
+        if search_top >= search_bot - 40:
+            search_top = int(h_img * 0.05)
+            search_bot = min(h_img, int(h_img * 0.40))
+
+        sub_roi = img_np[search_top:search_bot, int(w_img * 0.03):int(w_img * 0.97)]
+        sub_bgr_blue = sub_roi[:, :, 2].astype(np.int16) - sub_roi[:, :, 0].astype(np.int16)
+        sub_bright = np.mean(sub_roi, axis=2)
+
+        min_hdr_h = max(16, int(w_img * 0.015))
+        max_hdr_h = max(85, int(w_img * 0.085))
+
+        def _find_bar(row_mask):
+            in_h, hs_i = False, 0
+            for yi, flag in enumerate(row_mask):
+                if flag and not in_h:
+                    in_h, hs_i = True, yi
+                elif not flag and in_h:
+                    in_h = False
+                    if min_hdr_h <= (yi - hs_i) <= max_hdr_h:
+                        return search_top + hs_i, search_top + yi
+            if in_h and min_hdr_h <= (len(row_mask) - hs_i) <= max_hdr_h:
+                return search_top + hs_i, search_top + len(row_mask)
+            return None, None
+
+        # Ưu tiên 1: thanh xanh navy đậm (screenshot/bản in màu)
         navy_rows = np.mean((sub_bgr_blue > 18) & (sub_bright < 135), axis=1) > 0.55
+        hdr_y0, hdr_y1 = _find_bar(navy_rows)
 
-        hdr_y0, hdr_y1 = None, None
-        in_hdr, hs = False, 0
-        for yi, is_n in enumerate(navy_rows):
-            if is_n and not in_hdr:
-                in_hdr, hs = True, yi
-            elif not is_n and in_hdr:
-                in_hdr = False
-                if 16 <= (yi - hs) <= 85:
-                    hdr_y0, hdr_y1 = search_top + hs, search_top + yi
-                    break
-        if in_hdr and hdr_y0 is None and 16 <= (len(navy_rows) - hs) <= 85:
-            hdr_y0, hdr_y1 = search_top + hs, search_top + len(navy_rows)
-
-        # Kiểm tra chắc chắn đây là bảng điểm portal
+        # Ưu tiên 2: thanh xám đậm/đen kéo dài ngang (bản in đen trắng chụp điện thoại)
         if hdr_y0 is None:
-            top_segs = self._segment_text_phrases(img_pil.crop((0, 0, w_img, min(int(h_img * 0.25), 750))), gap_w=14)
+            # Bỏ qua thanh navbar top (nằm sát trên cùng) -> tìm thanh ngang đậm ở vùng dưới 22% chiều rộng
+            bw_top = max(search_top, int(w_img * 0.28))
+            if bw_top < search_bot - 40:
+                sub_bw = img_np[bw_top:search_bot, int(w_img * 0.04):int(w_img * 0.96)]
+                bw_bright = np.mean(sub_bw, axis=2)
+                dark_bar_rows = np.mean(bw_bright < 125, axis=1) > 0.52
+                in_h, hs_i = False, 0
+                for yi, flag in enumerate(dark_bar_rows):
+                    if flag and not in_h:
+                        in_h, hs_i = True, yi
+                    elif not flag and in_h:
+                        in_h = False
+                        if min_hdr_h <= (yi - hs_i) <= max_hdr_h:
+                            hdr_y0, hdr_y1 = bw_top + hs_i, bw_top + yi
+                            break
+
+        # Kiểm tra chắc chắn đây là bảng điểm portal (quét rộng theo tỷ lệ w_img)
+        if hdr_y0 is None:
+            fb_bot = min(h_img, max(750, int(w_img * 0.95)))
+            top_segs = self._segment_text_phrases(img_pil.crop((0, 0, w_img, fb_bot)), gap_w=14)
             top_plain = _plain(" ".join(s[4] for s in top_segs))
             if "ma mon" not in top_plain and "ket qua hoc tap" not in top_plain and "diem he 10" not in top_plain:
                 return False
-            # Ước lượng vị trí header từ cụm "Mã môn học" / "Tên môn học"
             hdr_cands = [s for s in top_segs if any(k in _plain(s[4]) for k in ("ma mon", "ten mon", "diem he 10"))]
             if not hdr_cands:
                 return False
@@ -1497,10 +1996,11 @@ class DocumentLayoutAndOCR:
                     if m_cls and not ents.get("class_name"):
                         ents["class_name"] = m_cls.group(1)
 
-        # Fallback phóng to 2x dải ngay trên thanh header (0.02W..0.48W, hdr_y0-68..hdr_y0-4) để đọc rõ Tên & MSSV trong ngoặc
+        # Fallback phóng to 2x dải ngay trên thanh header để đọc rõ Tên & MSSV trong ngoặc
         if (not ents.get("student_name") or not ents.get("student_id")) and hdr_y0 >= 40:
-            sv_y0, sv_y1 = max(0, hdr_y0 - 68), max(10, hdr_y0 - 2)
-            sv_x0, sv_x1 = int(w_img * 0.02), int(w_img * 0.48)
+            sv_band_h = max(68, int(w_img * 0.085))
+            sv_y0, sv_y1 = max(0, hdr_y0 - sv_band_h), max(10, hdr_y0 - 2)
+            sv_x0, sv_x1 = int(w_img * 0.02), int(w_img * 0.56)
             sv_strip = img_pil.crop((sv_x0, sv_y0, sv_x1, sv_y1))
             sv_up = sv_strip.resize((sv_strip.width * 2, sv_strip.height * 2), Image.Resampling.BICUBIC)
             up_segs = self._segment_text_phrases(sv_up, gap_w=24, min_w=18, min_h=12, max_h=110)
@@ -1554,7 +2054,7 @@ class DocumentLayoutAndOCR:
         hdr_gray = cv2.cvtColor(hdr_strip, cv2.COLOR_RGB2GRAY)
         is_dark_hdr = float(np.mean(hdr_gray)) < 145.0
         if is_dark_hdr:
-            _, hdr_mask = cv2.threshold(hdr_gray, 170, 255, cv2.THRESH_BINARY)
+            _, hdr_mask = cv2.threshold(hdr_gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
         else:
             hdr_mask = cv2.adaptiveThreshold(~hdr_gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY, 15, -2)
         hdr_dil = cv2.dilate(hdr_mask, cv2.getStructuringElement(cv2.MORPH_RECT, (10, 4)))
@@ -1594,63 +2094,96 @@ class DocumentLayoutAndOCR:
             elif "ket" in hp or "qua" in hp:
                 col_centers["result"] = (hx0, hx1, cx)
 
-        # Tính ranh giới X của từng cột dựa trên khe hở giữa mép ngoài tiêu đề liên tiếp (tránh chạm sang icon Kết quả)
-        x_code_0 = int(col_centers["stt"][1] + 2) if "stt" in col_centers else int(w_img * 0.068)
-        x_code_0 = min(x_code_0, int(col_centers["code"][0] - 8)) if "code" in col_centers else x_code_0
-        x_code_1 = int(col_centers["code"][1] + 18) if "code" in col_centers else int(w_img * 0.185)
-        x_code_1 = max(x_code_1, int(w_img * 0.175))
-        x_name_0 = x_code_1 - 4
-        if "credits" in col_centers:
-            x_cred_0 = int(col_centers["credits"][0] - 12)
-            x_cred_1 = int((col_centers["credits"][1] + col_centers["s10"][0]) / 2.0) if "s10" in col_centers else int(col_centers["credits"][1] + 12)
-        else:
-            x_cred_0 = int(w_img * 0.455)
-            x_cred_1 = int((int(w_img * 0.525) + col_centers["s10"][0]) / 2.0) if "s10" in col_centers else int(w_img * 0.525)
-        x_name_1 = x_cred_0 - 2
+        vlines = self._detect_transcript_vertical_gridlines(gray_full, hdr_y0, hdr_y1, w_img, h_img)
 
-        if "s10" in col_centers and "s4" in col_centers:
-            x_s10_0 = max(x_cred_1 + 2, int(col_centers["s10"][0] - 8))
-            x_s10_1 = int((col_centers["s10"][1] + col_centers["s4"][0]) / 2.0)
-            x_s4_0 = x_s10_1 + 1
-            if "letter" in col_centers:
-                x_s4_1 = int((col_centers["s4"][1] + col_centers["letter"][0]) / 2.0)
-                x_let_0 = x_s4_1 + 1
-                if "result" in col_centers:
+        if vlines is not None and len(vlines) == 11:
+            x_code_0, x_code_1 = vlines[1] + 2, vlines[2] - 2
+            x_name_0, x_name_1 = vlines[2] + 2, vlines[3] - 2
+            x_cred_0, x_cred_1 = vlines[3] + 2, vlines[4] - 2
+            x_s10_0, x_s10_1 = vlines[4] + 2, vlines[5] - 2
+            x_s4_0, x_s4_1 = vlines[5] + 2, vlines[6] - 2
+            x_let_0, x_let_1 = vlines[6] + 2, vlines[7] - 2
+        else:
+            # Tính ranh giới X của từng cột dựa trên khe hở giữa mép ngoài tiêu đề liên tiếp (tránh chạm sang icon Kết quả)
+            x_code_0 = int(col_centers["stt"][1] + 2) if "stt" in col_centers else int(w_img * 0.068)
+            x_code_0 = min(x_code_0, int(col_centers["code"][0] - 8)) if "code" in col_centers else x_code_0
+            x_code_1 = int(col_centers["code"][1] + 18) if "code" in col_centers else int(w_img * 0.185)
+            x_code_1 = max(x_code_1, int(w_img * 0.175))
+            x_name_0 = x_code_1 - 4
+            if "credits" in col_centers:
+                x_cred_0 = int(col_centers["credits"][0] - 12)
+                x_cred_1 = int((col_centers["credits"][1] + col_centers["s10"][0]) / 2.0) if "s10" in col_centers else int(col_centers["credits"][1] + 12)
+            else:
+                x_cred_0 = int(w_img * 0.455)
+                x_cred_1 = int((int(w_img * 0.525) + col_centers["s10"][0]) / 2.0) if "s10" in col_centers else int(w_img * 0.525)
+            x_name_1 = x_cred_0 - 2
+
+            if "s10" in col_centers and "s4" in col_centers:
+                x_s10_0 = max(x_cred_1 + 2, int(col_centers["s10"][0] - 8))
+                x_s10_1 = int((col_centers["s10"][1] + col_centers["s4"][0]) / 2.0)
+                x_s4_0 = x_s10_1 + 1
+                if "letter" in col_centers:
+                    x_s4_1 = int((col_centers["s4"][1] + col_centers["letter"][0]) / 2.0)
+                    x_let_0 = x_s4_1 + 1
+                    if "result" in col_centers:
+                        x_let_1 = int(col_centers["result"][0] - 5)
+                    else:
+                        x_let_1 = min(w_img, int(col_centers["letter"][1] + 8))
+                elif "result" in col_centers and (col_centers["result"][0] - col_centers["s4"][1]) >= 45:
+                    # Cột Điểm chữ luôn nằm trọn vẹn trong khoảng giữa 'Điểm hệ 4' và 'Kết quả'
+                    x_s4_1 = int(col_centers["s4"][1] + 6)
+                    x_let_0 = x_s4_1 + 2
                     x_let_1 = int(col_centers["result"][0] - 5)
                 else:
-                    x_let_1 = min(w_img, int(col_centers["letter"][1] + 8))
-            elif "result" in col_centers and (col_centers["result"][0] - col_centers["s4"][1]) >= 45:
-                # Cột Điểm chữ luôn nằm trọn vẹn trong khoảng giữa 'Điểm hệ 4' và 'Kết quả'
-                x_s4_1 = int(col_centers["s4"][1] + 6)
-                x_let_0 = x_s4_1 + 2
-                x_let_1 = int(col_centers["result"][0] - 5)
+                    x_s4_1 = int(col_centers["s4"][1] + 8)
+                    x_let_0 = x_s4_1 + 2
+                    x_let_1 = min(w_img, x_let_0 + int(w_img * 0.065))
             else:
-                x_s4_1 = int(col_centers["s4"][1] + 8)
-                x_let_0 = x_s4_1 + 2
-                x_let_1 = min(w_img, x_let_0 + int(w_img * 0.065))
-        else:
-            x_s10_0, x_s10_1 = int(w_img * 0.535), int(w_img * 0.635)
-            x_s4_0, x_s4_1 = int(w_img * 0.635), int(w_img * 0.720)
-            x_let_0, x_let_1 = int(w_img * 0.720), int(w_img * 0.805)
+                x_s10_0, x_s10_1 = int(w_img * 0.535), int(w_img * 0.635)
+                x_s4_0, x_s4_1 = int(w_img * 0.635), int(w_img * 0.720)
+                x_let_0, x_let_1 = int(w_img * 0.720), int(w_img * 0.805)
 
-        # 4. Tìm các dải dòng học phần (nền trắng, không phải thanh màu Năm học/Học kỳ/Tổng kết)
+            # Đảm bảo mọi khoảng X cột hợp lệ (x0 < x1 - 6); nếu header OCR lệch thứ tự thì dùng tỷ lệ chuẩn
+            if not (
+                0 <= x_code_0 < x_code_1 - 6
+                and 0 <= x_name_0 < x_name_1 - 6
+                and 0 <= x_cred_0 < x_cred_1 - 6
+                and 0 <= x_s10_0 < x_s10_1 - 6
+                and 0 <= x_s4_0 < x_s4_1 - 6
+                and 0 <= x_let_0 < x_let_1 - 6
+            ):
+                x_code_0, x_code_1 = int(w_img * 0.068), int(w_img * 0.185)
+                x_name_0, x_name_1 = int(w_img * 0.181), int(w_img * 0.453)
+                x_cred_0, x_cred_1 = int(w_img * 0.455), int(w_img * 0.533)
+                x_s10_0, x_s10_1 = int(w_img * 0.535), int(w_img * 0.635)
+                x_s4_0, x_s4_1 = int(w_img * 0.635), int(w_img * 0.720)
+                x_let_0, x_let_1 = int(w_img * 0.720), int(w_img * 0.805)
+
+        # 4. Tìm các dải dòng học phần (nền sáng thích nghi — hỗ trợ cả screenshot web và ảnh chụp bản in giấy)
         scan_y0 = hdr_y1 + 2
-        row_dark = (gray_full[scan_y0:, int(w_img * 0.03):int(w_img * 0.79)] < 140)
-        row_sat = hsv_full[scan_y0:, int(w_img * 0.03):int(w_img * 0.79), 1]
-        row_bg_med = np.median(gray_full[scan_y0:, int(w_img * 0.03):int(w_img * 0.79)], axis=1)
+        x_body_0 = vlines[0] + 4 if (vlines is not None and len(vlines) == 11) else int(w_img * 0.03)
+        x_body_1 = vlines[7] - 4 if (vlines is not None and len(vlines) == 11) else int(w_img * 0.79)
+        body_gray = gray_full[scan_y0:, x_body_0:x_body_1]
+        page_bg_ref = float(np.percentile(body_gray, 90)) if body_gray.size > 0 else 245.0
+        ink_thresh = max(100, min(155, int(page_bg_ref - 55)))
+        white_bg_thresh = max(150, min(225, int(page_bg_ref - 32)))
+        row_dark = (body_gray < ink_thresh)
+        row_sat = hsv_full[scan_y0:, x_body_0:x_body_1, 1]
+        row_bg_med = np.median(body_gray, axis=1)
         row_sat_med = np.median(row_sat, axis=1)
         row_counts = np.sum(row_dark, axis=1)
 
         in_row, rs = False, 0
         row_bands = []
+        max_row_h = max(48, int(w_img * 0.065))
         for i in range(len(row_counts)):
-            is_white_bg = (row_bg_med[i] >= 225) and (row_sat_med[i] <= 24)
+            is_white_bg = (row_bg_med[i] >= white_bg_thresh) and (row_sat_med[i] <= 34)
             has_text = row_counts[i] >= 8 and is_white_bg
             if has_text and not in_row:
                 in_row, rs = True, i
             elif not has_text and in_row:
                 in_row = False
-                if 7 <= (i - rs) <= 44:
+                if 7 <= (i - rs) <= max_row_h:
                     row_bands.append((scan_y0 + rs, scan_y0 + i))
 
         def _pad_small(pil_im):
@@ -1717,7 +2250,10 @@ class DocumentLayoutAndOCR:
         for py0, py1, code_conf, can_code, can_name, can_cred, sim in valid_rows:
             idxs = [None, None, None, None]
             for j, (gx0, gx1) in enumerate(((x_cred_0, x_cred_1), (x_s10_0, x_s10_1), (x_s4_0, x_s4_1), (x_let_0, x_let_1))):
-                g_pil, has_g = self._crop_tight_ink(img_pil.crop((gx0, py0, gx1, py1)))
+                gx0_c, gx1_c = max(0, int(gx0)), min(w_img, int(gx1))
+                if gx1_c <= gx0_c + 2 or py1 <= py0 + 2:
+                    continue
+                g_pil, has_g = self._crop_tight_ink(img_pil.crop((gx0_c, py0, gx1_c, py1)))
                 if has_g:
                     idxs[j] = len(grade_crops)
                     grade_crops.append(_pad_small(g_pil))
@@ -1865,17 +2401,27 @@ class DocumentLayoutAndOCR:
             if not row_lines or p - row_lines[-1] >= 18:
                 row_lines.append(p)
 
-        # 4. Phân tách các đường phân chia cột dọc (có bù sai số nghiêng nhẹ từ ảnh scan/camera)
-        v_k_sub = cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(12, int(th / 30))))
+        # 4. Phân tách các đường phân chia cột dọc (dùng kernel đủ dài để không bắt nhầm nét dọc chữ cái in)
+        v_k_sub = cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(45, int(th / 6))))
         sub_vert = cv2.dilate(cv2.erode(table_crop_bw, v_k_sub), v_k_sub)
         sub_vert_dil = cv2.dilate(sub_vert, cv2.getStructuringElement(cv2.MORPH_RECT, (3, 1)))
         col_proj = np.sum(sub_vert_dil > 0, axis=0)
-        col_thresh = max(35, int(th * 0.10))
+        col_thresh = max(60, int(th * 0.30))
         col_peaks = [i for i in range(1, len(col_proj) - 1) if col_proj[i] > col_thresh and col_proj[i] >= col_proj[i - 1] and col_proj[i] >= col_proj[i + 1]]
         col_lines = []
         for p in col_peaks:
             if not col_lines or p - col_lines[-1] > 20:
                 col_lines.append(p)
+        # Dự phòng nếu ảnh camera chụp nghiêng mạnh khiến đường dọc bị đứt đoạn
+        if len(col_lines) < 3:
+            v_k_fb = cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(18, int(th / 16))))
+            sub_vert_fb = cv2.dilate(cv2.erode(table_crop_bw, v_k_fb), v_k_fb)
+            col_proj_fb = np.sum(cv2.dilate(sub_vert_fb, cv2.getStructuringElement(cv2.MORPH_RECT, (3, 1))) > 0, axis=0)
+            col_thresh_fb = max(35, int(th * 0.14))
+            col_lines = []
+            for p in [i for i in range(1, len(col_proj_fb) - 1) if col_proj_fb[i] > col_thresh_fb and col_proj_fb[i] >= col_proj_fb[i - 1] and col_proj_fb[i] >= col_proj_fb[i + 1]]:
+                if not col_lines or p - col_lines[-1] > 20:
+                    col_lines.append(p)
 
         if not col_lines:
             return None

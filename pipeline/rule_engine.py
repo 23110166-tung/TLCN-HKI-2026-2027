@@ -58,7 +58,7 @@ FORM_REQUIREMENTS = {
     "T01_DIEM_I": {
         "name": "Đơn xin nhận và trả điểm I",
         "keywords": ["diem_i", "điểm i", "diem i"],
-        "min_signatures": 5, "min_stamps": 0,
+        "min_signatures": 5, "min_stamps": 0, "require_phone_warn": True,
         "required_fields": ["student_name", "student_id", ("course_code", "course_name")],
         "signers": "Sinh viên, GV chấm thi 1, GV chấm thi 2, Trưởng khoa, Trưởng phòng ĐT",
     },
@@ -72,35 +72,37 @@ FORM_REQUIREMENTS = {
     "T03_CHUYEN_HE": {
         "name": "Đơn xin chuyển hệ đào tạo",
         "keywords": ["chuyen_he", "chuyển hệ", "chuyen he"],
-        "min_signatures": 1, "min_stamps": 2,
+        "min_signatures": 1, "min_stamps": 2, "require_phone_warn": True,
         "required_fields": ["student_name", "student_id", "reason"],
         "signers": "Sinh viên + Mộc Ban Giám hiệu + Mộc Phòng Đào tạo",
     },
     "T04_CHUYEN_DIEM": {
         "name": "Đơn xin chuyển điểm học phần",
         "keywords": ["chuyen_diem_2018", "chuyển điểm học phần", "chuyen_diem"],
-        "min_signatures": 1, "min_stamps": 1,
+        "min_signatures": 1, "min_stamps": 1, "min_courses": 1,
+        "require_score": True, "require_phone_warn": True,
         "required_fields": ["student_name", "student_id", ("course_code", "course_name")],
         "signers": "Sinh viên + Mộc Phòng Đào tạo",
     },
     "T05_BAO_LUU": {
         "name": "Đơn xin bảo lưu điểm môn học",
         "keywords": ["bao_luu", "bảo lưu", "bao luu"],
-        "min_signatures": 1, "min_stamps": 1,
+        "min_signatures": 1, "min_stamps": 1, "require_phone_warn": True,
         "required_fields": ["student_name", "student_id"],
         "signers": "Sinh viên + Mộc Phòng Đào tạo",
     },
     "T06_BAN_SAO_SO_GOC": {
         "name": "Đơn xin cấp bản sao từ sổ gốc",
         "keywords": ["ban_sao", "bản sao", "ban sao", "sổ gốc"],
-        "min_signatures": 1, "min_stamps": 1,
+        "min_signatures": 1, "min_stamps": 1, "require_phone_warn": True,
         "required_fields": ["student_name", "degree_info"],
         "signers": "Người làm đơn + Mộc Phòng Đào tạo",
     },
     "T07_CHUYEN_DIEM_NN": {
         "name": "Đơn xin chuyển điểm Ngoại ngữ tốt nghiệp",
         "keywords": ["chuyen_diem_nn", "ngoại ngữ", "ngoai ngu"],
-        "min_signatures": 1, "min_stamps": 1,
+        "min_signatures": 1, "min_stamps": 1, "min_courses": 1,
+        "require_score": True, "require_phone_warn": True,
         "required_fields": ["student_name", "student_id"],
         "signers": "Sinh viên + Mộc Phòng Đào tạo",
     },
@@ -108,6 +110,7 @@ FORM_REQUIREMENTS = {
         "name": "Đơn xin học môn thay thế",
         "keywords": ["thay_the", "thay thế", "thay the"],
         "min_signatures": 3, "min_stamps": 2,
+        "require_phone_warn": True,
         "required_fields": ["student_name", "student_id", ("course_code", "course_name")],
         "signers": "Sinh viên, CVHT, Trưởng khoa + Mộc Khoa + Mộc Phòng Đào tạo",
     },
@@ -115,6 +118,7 @@ FORM_REQUIREMENTS = {
         "name": "Đơn xin miễn thi học phần",
         "keywords": ["mien_thi", "miễn thi", "mien thi"],
         "min_signatures": 1, "min_stamps": 1,
+        "require_phone_warn": True,
         "required_fields": ["student_name", "student_id", ("course_code", "course_name")],
         "signers": "Sinh viên + Mộc Phòng Đào tạo",
     },
@@ -338,6 +342,17 @@ def build_course_catalog():
             _add(c["code"], c["name"], c["credits"])
     except Exception:
         pass
+    # Đồng bộ nhóm học phần Anh văn chuẩn (Anh văn 1–5) với inference_engine.py để tránh lệch danh mục trên T07
+    for code, name, cred in [
+        ("ENGL130137", "Anh văn 1", 3),
+        ("ENGL230237", "Anh văn 2", 3),
+        ("ENGL330337", "Anh văn 3", 3),
+        ("ENGL430437", "Anh văn 4", 3),
+        ("ENGL530537", "Anh văn 5", 3),
+        ("EHQT230437", "Anh văn 4", 3),
+        ("EHQT330537", "Anh văn 5", 3),
+    ]:
+        _add(code, name, cred)
     return catalog
 
 
@@ -545,6 +560,10 @@ class AcademicRuleEngine:
     def _check_phone(self, ctx):
         phone = _first(ctx.entities.get("phone"))
         if not phone:
+            if ctx.form_spec.get("require_phone_warn"):
+                return [RuleResult("R34", "Thiếu số điện thoại liên hệ", WARNING, False,
+                                   "Không nhận dạng được số điện thoại liên hệ trên biểu mẫu có ô SĐT -> chuyển cán bộ kiểm tra thủ công (HITL).",
+                                   "phone", "")]
             return []
         p = normalize_digits(phone).replace("+84", "0")
         if p.startswith("84") and len(p) == 11:
@@ -571,6 +590,8 @@ class AcademicRuleEngine:
                     continue
                 t = str(d.get("text", "")).strip()
                 t_clean = _strip_accents(t).lower()
+                if "@" in t_clean or ".edu.vn" in t_clean or "student.hcmute" in t_clean:
+                    continue
                 if ("su pham ky thuat" in t_clean or "cong nghe ky thuat" in t_clean or "spkt" in t_clean or "hcmute" in t_clean):
                     raw = t
                     break
@@ -793,6 +814,11 @@ class AcademicRuleEngine:
                                               "course_code", code))
                     seen.setdefault(code, idx)
 
+            elif (row.get("course_name") or row.get("credits") or row.get("score") or row.get("scores")) and ctx.form_spec.get("require_score"):
+                out.append(RuleResult("R4C", "Thiếu mã học phần trong dòng bảng", WARNING, False,
+                                      f"{tag}: có thông tin dòng bảng nhưng không đọc được mã học phần -> chuyển cán bộ kiểm tra thủ công (HITL).",
+                                      "course_code", ""))
+
             # Tên môn so khớp danh mục
             name = row.get("course_name", "")
             if entry and name:
@@ -823,7 +849,7 @@ class AcademicRuleEngine:
                                           "credits", int(cred), sorted(entry["credits"])))
                 row_report["credits"] = cred
 
-            out.extend(self._check_scores(row, tag, row_report))
+            out.extend(self._check_scores(row, tag, row_report, require_score=bool(ctx.form_spec.get("require_score"))))
             checked.append(row_report)
 
         n_codes = sum(1 for r in ctx.courses if r.get("course_code"))
@@ -834,12 +860,16 @@ class AcademicRuleEngine:
         ctx.normalized["courses_checked"] = checked
         return out
 
-    def _check_scores(self, row, tag, row_report):
+    def _check_scores(self, row, tag, row_report, require_score=False):
         out = []
         s10, s4, letter = split_score_tokens(row.get("scores") or row.get("score"))
         row_report.update({"score_10": s10, "score_4": s4, "letter": letter})
         if s10 is None and s4 is None and letter is None:
-            return out   # học kỳ đang học – chưa có điểm
+            if require_score:
+                out.append(RuleResult("R4C", "Thiếu điểm học phần trên đơn yêu cầu điểm", WARNING, False,
+                                      f"{tag}: không đọc được điểm học phần trên loại đơn chuyển điểm -> chuyển cán bộ kiểm tra thủ công (HITL).",
+                                      "score", ""))
+            return out   # học kỳ đang học / mẫu không bắt buộc điểm
 
         if s10 is not None and not (0.0 <= s10 <= 10.0):
             out.append(RuleResult("R46", "Điểm hệ 10 trong khoảng", ERROR, False,
@@ -922,7 +952,7 @@ class AcademicRuleEngine:
             manual_review_reasons.append(msg)
 
             # Phân loại nhóm nguyên nhân
-            if r.rule_id in ("R30", "R31", "R32", "R33"):
+            if r.rule_id in ("R30", "R31", "R32", "R33", "R34", "R4C"):
                 review_categories.add("MISSING_MANDATORY_FIELD")
                 has_missing_mandatory = True
             elif r.rule_id in ("R46", "R44"):
@@ -945,7 +975,7 @@ class AcademicRuleEngine:
         is_acceptable_automatically = (status == STATUS_VALID and len(failed_err) == 0 and len(failed_warn) == 0)
 
         status_text = {
-            STATUS_VALID: "Hồ sơ hợp lệ – đủ điều kiện tự động tiếp nhận.",
+            STATUS_VALID: "Hồ sơ hợp lệ theo quy chế – đề xuất tiếp nhận (cán bộ xác nhận cuối).",
             STATUS_WARNING: "Hồ sơ có điểm nghi vấn / thiếu mốc đối soát – chuyển sang kiểm tra thủ công (HITL).",
             STATUS_INVALID: "Hồ sơ không hợp lệ – vi phạm quy chế hoặc thiếu thành phần bắt buộc (chuyển kiểm tra thủ công).",
         }[status]
