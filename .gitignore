@@ -41,6 +41,7 @@ scratch/
 runs/
 *.zip
 HCMUTE_DocAI_Demo_Package/
+HCMUTE_DocAI_Nop_GVHD_Source_Va_BaoCao/
 __pycache__/
 *.pyc
 *.pyo
@@ -83,6 +84,22 @@ kaggle.json
 ~$*.docx
 ~$*.xlsx
 ~$*.pptx
+
+# ---- Dev debug scripts, doc/slide/excel generators & legacy scripts ----
+pipeline/dev_tests/
+pipeline/create_*.py
+pipeline/export_*.py
+pipeline/generate_dataset_*.py
+pipeline/generate_kaggle_notebook.py
+pipeline/generate_vietocr_finetune_notebook.py
+pipeline/generate_domain_adaptation_notebook.py
+pipeline/benchmark_field_accuracy.py
+pipeline/evaluate_expanded_test_set.py
+pipeline/evaluate_real_docs.py
+pipeline/test_vietocr_local.py
+pipeline/update_scientific_metrics_step2.py
+pipeline/run_pipeline.py
+pipeline/process_real_camera_dataset.py
 
 # ---- Windows specific ----
 $RECYCLE.BIN/

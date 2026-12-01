@@ -110,9 +110,10 @@ HCMUTE_DocAI_Demo_Package/
 │   ├── inference_engine.py                     # Pipeline YOLOv11n + VietOCR + căn cột bảng điểm cv2
 │   ├── rule_engine.py                          # Động cơ quy chế học vụ HCMUTE (R1x–R5x, T01–T10)
 │   ├── test_rule_engine_boundary.py            # Bộ kiểm thử đơn vị 60 ca biên độc lập
+│   ├── test_post_audit_rules.py                # Bộ kiểm thử 14 ca luật hậu kiểm (R34, R4C, Anh văn 4–5)
+│   ├── verify_sig_stamp_pos_neg.py             # Kiểm chứng Pos+Neg không vòng tròn cho chữ ký & mộc
 │   ├── run_frozen_blind_test_v2.py             # Đánh giá Strictly Blind Hold-Out v2 (BTEST)
-│   ├── hitl_fair_protocol.py                   # Giao thức lập lịch & phân tích HITL 90 lượt
-│   └── export_thesis_manuscript_docx.py        # Script xuất đồng bộ bản thảo tiểu luận Word
+│   └── hitl_fair_protocol.py                   # Giao thức lập lịch & phân tích HITL 90 lượt
 ├── HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2/  # Trọng số YOLO (.pt/.onnx), CSV thực nghiệm & biểu đồ
 ├── HCMUTE_VietOCR_Finetuned_Artifacts/         # Trọng số VietOCR fine-tuned (.pth) & kết quả RQ1
 ├── demo_samples/                               # 7 tệp mẫu Live Demo Hội đồng (BTEST_002/020/025/028, FTEST_021, transcript_sample_046)
