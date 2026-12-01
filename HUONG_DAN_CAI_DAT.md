@@ -47,8 +47,16 @@ pip install -r requirements.txt
 streamlit run app.py --server.port=8501
 ```
 
-### Kiểm tra cấu trúc trọng số mô hình bắt buộc
-Đảm bảo thư mục cài đặt có đủ các tệp trọng số sau (đã được đóng gói sẵn trong `HCMUTE_DocAI_Demo_Package.zip`):
+### Tải & kiểm tra cấu trúc trọng số mô hình bắt buộc
+Vì trọng số học sâu (`vietocr_hcmute_finetuned.pth` ~145 MB) vượt giới hạn tệp 100 MB của Git và 25 MB đính kèm Email, **nếu bạn tải mã nguồn từ GitHub hoặc bản nén source nhẹ qua Email**, hãy thực hiện thêm 2 bước sau trước khi bấm `run_app.bat`:
+
+1. Tải gói **`HCMUTE_DocAI_Weights_And_Demo_v2.7.zip`** tại mục **GitHub Releases**:  
+   👉 https://github.com/23110166-tung/TLCN-HKI-2026-2027/releases
+2. Giải nén **trực tiếp vào thư mục gốc chứa `app.py`** (giữ nguyên cấu trúc thư mục bên trong tệp nén — không lồng thêm thư mục phụ).
+
+*(Nếu bạn dùng gói đầy đủ `HCMUTE_DocAI_Demo_Package.zip`, các tệp trọng số dưới đây đã được đóng gói sẵn.)*
+
+Đảm bảo thư mục cài đặt có đủ các tệp trọng số sau:
 
 ```text
 HCMUTE_DocAI_Demo_Package/

@@ -133,6 +133,11 @@ HCMUTE_DocAI_Demo_Package/
 
 Xem hướng dẫn chi tiết từng bước tại **[HUONG_DAN_CAI_DAT.md](HUONG_DAN_CAI_DAT.md)**.
 
+### Bước 0: Tải trọng số mô hình & ảnh mẫu Demo (bắt buộc khi clone từ GitHub)
+Do trọng số VietOCR (`~145 MB`) vượt giới hạn 100 MB của Git, bộ trọng số học sâu (`.pt`, `.onnx`, `.pth`), 7 ảnh mẫu Demo và số liệu/biểu đồ thực nghiệm cho Tab 4 được phát hành tại **GitHub Releases**:
+1. Truy cập https://github.com/23110166-tung/TLCN-HKI-2026-2027/releases và tải tệp **`HCMUTE_DocAI_Weights_And_Demo_v2.7.zip`**.
+2. Giải nén trực tiếp vào thư mục gốc của dự án (ngang hàng với `app.py`).
+
 ### Khởi chạy 1-click trên Windows
 - Ứng dụng thẩm định hồ sơ chính (`http://localhost:8501`): nhấp đúp **`run_app.bat`**
 - Công cụ bấm giờ thực nghiệm HITL (`http://localhost:8502`): nhấp đúp **`run_hitl_timer.bat`**
