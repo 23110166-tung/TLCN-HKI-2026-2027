@@ -26,6 +26,8 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
+import pipeline.core.rule_engine
+importlib.reload(pipeline.core.rule_engine)
 import pipeline.core.inference_engine
 importlib.reload(pipeline.core.inference_engine)
 
@@ -176,7 +178,7 @@ st.markdown(f"""
 # 2. KHỞI TẠO VÀ CACHE MÔ HÌNH HỌC SÂU (YOLOV11 + VIETOCR)
 # =====================================================================
 @st.cache_resource(show_spinner=False)
-def get_inference_engine(yolo_weight_path, conf_threshold, device, engine_version="v2.7.1_kb_provenance_r4d"):
+def get_inference_engine(yolo_weight_path, conf_threshold, device, engine_version="v2.7.2_mssv_1x_2x"):
     """Nạp mô hình 1 lần duy nhất vào bộ nhớ RAM/VRAM để tăng tốc suy luận."""
     engine = DocumentLayoutAndOCR(
         yolo_model_path=yolo_weight_path,

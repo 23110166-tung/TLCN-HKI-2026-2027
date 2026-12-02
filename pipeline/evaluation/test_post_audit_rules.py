@@ -139,6 +139,18 @@ def run_tests():
         f"status={rep_hitl['status']} failed={sorted(_failed_ids(rep_hitl))}",
     ))
 
+    # 7. [R10] MSSV đầu 1x (khóa 2019, vd 19110166) vẫn hợp lệ theo quy định 8 chữ số đầu 1x/2x
+    rep_k19 = eng.validate({
+        "entities": {"student_name": "Nguyễn Văn An", "student_id": "19110166", "phone": "0901234567", "date": "15/09/2026"},
+        "courses_table": [{"course_code": "PRTE230385", "course_name": "Kỹ thuật lập trình", "credits": "3", "score": "8.0"}],
+        "verification": {"signature_count": 1, "stamp_count": 1},
+    }, form_type="T05_BAO_LUU")
+    cases.append((
+        "R10_cohort_1x_19110166_VALID",
+        rep_k19["status"] == STATUS_VALID and "R10" not in _failed_ids(rep_k19),
+        f"status={rep_k19['status']} failed={sorted(_failed_ids(rep_k19))}",
+    ))
+
     passed = sum(1 for _, ok, _ in cases if ok)
     print("=" * 82)
     print(f"KIỂM THỬ BỔ SUNG LUẬT HẬU KIỂM (POST-AUDIT RULES v2.7): {passed}/{len(cases)} ĐẠT")

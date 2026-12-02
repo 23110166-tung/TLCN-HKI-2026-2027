@@ -158,7 +158,7 @@ VALID_SCORE4 = sorted({g[1] for g in GRADE_SCALE})
 # Mã khoa (chữ số 3–5 của MSSV) đã biết
 KNOWN_FACULTY_CODES = {"110", "115", "116", "119", "131", "141", "145", "151"}
 
-MSSV_PATTERN = re.compile(r"^2\d{7}$")
+MSSV_PATTERN = re.compile(r"^[12]\d{7}$")
 COURSE_CODE_PATTERN = re.compile(r"^[A-Z]{2,5}\d{6}$")
 PHONE_PATTERN = re.compile(r"^0[35789]\d{8}$")
 EMAIL_PATTERN = re.compile(r"^([A-Za-z0-9._%+-]+)@([A-Za-z0-9.-]+\.[A-Za-z]{2,})$")
@@ -476,8 +476,8 @@ class AcademicRuleEngine:
 
         if not MSSV_PATTERN.match(mssv):
             out.append(RuleResult("R10", "Định dạng MSSV", ERROR, False,
-                                  "MSSV phải gồm 8 chữ số và bắt đầu bằng '2' (YY + mã khoa + STT).",
-                                  "student_id", mssv, "^2[0-9]{7}$"))
+                                  "MSSV phải gồm đúng 8 chữ số hợp lệ (YY + mã khoa + STT, đầu 1x hoặc 2x).",
+                                  "student_id", mssv, "^[12][0-9]{7}$"))
             return out
         out.append(RuleResult("R10", "Định dạng MSSV", ERROR, True, "MSSV đúng định dạng 8 chữ số.",
                               "student_id", mssv))

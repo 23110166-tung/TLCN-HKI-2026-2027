@@ -678,20 +678,20 @@ def build_boundary_test_suite():
     # =========================================================================
     # NHÓM 5: CA ĐỊNH DANH SINH VIÊN, LỚP VÀ EMAIL
     # =========================================================================
-    # TC40: MSSV sai định dạng (bắt đầu bằng số 1 thay vì số 2)
+    # TC40: MSSV sai định dạng (đầu khóa 99 không hợp lệ, không thuộc đầu 1x/2x)
     tests.append({
         "id": "TC40", "group": "Định danh sinh viên",
-        "name": "MSSV bắt đầu bằng số 1 (19110166) sai quy định trường",
+        "name": "MSSV sai đầu khóa (99110166) không thuộc khóa 1x/2x",
         "input": {
             "document_file": "don_bao_luu.jpg",
-            "entities": {"student_name": "Nguyễn Bách Tùng", "student_id": "19110166", "date": "15/09/2025"},
+            "entities": {"student_name": "Nguyễn Bách Tùng", "student_id": "99110166", "date": "15/09/2025"},
             "courses_table": [{"course_code": "PRTE230385", "course_name": "Kỹ thuật lập trình"}],
             "verification": {"signature_count": 1, "stamp_count": 1}
         },
         "form_type": "T05_BAO_LUU",
         "expected_status": STATUS_INVALID,
         "should_be_valid": False,
-        "note": "Vi phạm R10 (MSSV phải bắt đầu bằng 2)."
+        "note": "Vi phạm R10 (MSSV phải gồm 8 chữ số, đầu 1x hoặc 2x)."
     })
 
     # TC41: MSSV chỉ có 7 chữ số
