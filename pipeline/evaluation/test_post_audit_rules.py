@@ -9,13 +9,13 @@ Bộ kiểm thử đơn vị bổ sung cho các luật Hậu kiểm (Post-Audit 
   - Kiểm tra câu chữ HITL: trạng thái VALID không chứa cụm 'tự động tiếp nhận'
 
 Cách chạy:
-  python pipeline/test_post_audit_rules.py
+  python pipeline/evaluation/test_post_audit_rules.py
 """
 import os
 import sys
 from datetime import date
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 if sys.platform == "win32":
@@ -24,7 +24,7 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-from pipeline.rule_engine import AcademicRuleEngine, STATUS_VALID, STATUS_WARNING
+from pipeline.core.rule_engine import AcademicRuleEngine, STATUS_VALID, STATUS_WARNING
 
 
 def _failed_ids(rep):

@@ -26,10 +26,10 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-import pipeline.inference_engine
-importlib.reload(pipeline.inference_engine)
+import pipeline.core.inference_engine
+importlib.reload(pipeline.core.inference_engine)
 
-from pipeline.inference_engine import (
+from pipeline.core.inference_engine import (
     DocumentLayoutAndOCR,
     DOMAIN_ADAPTED_V2_YOLO_WEIGHTS,
     DOMAIN_ADAPTED_V2_ONNX_WEIGHTS,
@@ -39,8 +39,8 @@ from pipeline.inference_engine import (
     DEFAULT_OCR_WEIGHTS,
     STATUS_COLORS
 )
-from pipeline.rule_engine import AcademicRuleEngine, FORM_REQUIREMENTS, SCHOOL_NAME
-from pipeline.ontology import CLASS_NAMES, CLASS_MAP, CLASS_COLORS
+from pipeline.core.rule_engine import AcademicRuleEngine, FORM_REQUIREMENTS, SCHOOL_NAME
+from pipeline.core.ontology import CLASS_NAMES, CLASS_MAP, CLASS_COLORS
 
 # =====================================================================
 # 1. CẤU HÌNH TRANG STREAMLIT & GIAO DIỆN HỌC THUẬT HCMUTE
@@ -511,7 +511,7 @@ with st.spinner("⏳ Đang khởi tạo mô hình YOLOv11 Layout và VietOCR fin
 effective_image_pil = target_image_pil
 scan_meta = None
 if enable_auto_scanner:
-    from pipeline.document_scanner import default_scanner
+    from pipeline.core.document_scanner import default_scanner
     effective_image_pil, scan_meta = default_scanner.scan(target_image_pil)
 else:
     # Nhắc tự động nếu phát hiện ảnh chụp điện thoại / có nền bàn tối xung quanh mà chưa bật CamScanner Offline

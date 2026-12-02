@@ -30,7 +30,7 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
@@ -51,7 +51,7 @@ if os.path.exists(torch_lib):
 
 import onnxruntime as ort
 from ultralytics import YOLO
-from pipeline.inference_engine import (
+from pipeline.core.inference_engine import (
     DocumentLayoutAndOCR,
     DOMAIN_ADAPTED_V2_YOLO_WEIGHTS,
     DOMAIN_ADAPTED_V2_ONNX_WEIGHTS,

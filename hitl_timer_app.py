@@ -32,12 +32,12 @@ _yolo_cfg_dir = os.path.join(BASE_DIR, ".temp", "ultralytics")
 os.makedirs(_yolo_cfg_dir, exist_ok=True)
 os.environ.setdefault("YOLO_CONFIG_DIR", _yolo_cfg_dir)
 
-from pipeline.inference_engine import (
+from pipeline.core.inference_engine import (
     DocumentLayoutAndOCR,
     DEFAULT_YOLO_WEIGHTS,
     DEFAULT_OCR_WEIGHTS,
 )
-from pipeline.hitl_fair_protocol import (
+from pipeline.core.hitl_fair_protocol import (
     ARTIFACT_DIR,
     DEMO_ARTIFACT_DIR,
     RAW_LOG_CSV,
@@ -256,7 +256,7 @@ tab_work, tab_sched, tab_analyze = st.tabs([
 # ==================== TAB 1: PHÒNG ĐO BẤM GIỜ ====================
 with tab_work:
     if p_sched.empty:
-        st.error("Không tìm thấy lịch phân công trong `hitl_trial_schedule.csv`. Hãy chạy `python pipeline/hitl_fair_protocol.py --init`.")
+        st.error("Không tìm thấy lịch phân công trong `hitl_trial_schedule.csv`. Hãy chạy `python pipeline/core/hitl_fair_protocol.py --init`.")
         st.stop()
 
     # Lọc các lượt chưa hoàn thành của người tham gia hiện tại
@@ -316,7 +316,7 @@ with tab_work:
                 t0 = time.perf_counter()
                 raw_pil = ImageOps.exif_transpose(Image.open(img_path)).convert("RGB")
                 if mode == "AI_HITL" and use_scanner and raw_pil.height < int(raw_pil.width * 2.2):
-                    from pipeline.document_scanner import default_scanner
+                    from pipeline.core.document_scanner import default_scanner
                     proc_pil, _ = default_scanner.scan(raw_pil)
                 else:
                     proc_pil = raw_pil

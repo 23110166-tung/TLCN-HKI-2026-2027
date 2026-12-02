@@ -19,7 +19,7 @@ import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
@@ -36,7 +36,7 @@ try:
 except ImportError:
     raise ImportError("Vui lòng cài đặt PyTorch và Ultralytics: pip install torch torchvision ultralytics")
 
-from pipeline.ontology import CLASS_NAMES
+from pipeline.core.ontology import CLASS_NAMES
 
 DEFAULT_DATA_YAML = os.path.join(BASE_DIR, "dataset_yolo_domain_adaptation", "data.yaml")
 DEFAULT_PRETRAINED = os.path.join(

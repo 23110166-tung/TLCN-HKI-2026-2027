@@ -37,16 +37,16 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from pipeline.mock_data import generate_mock_student, generate_random_name
-from pipeline.docx_filler import fill_document
-from pipeline.pdf_converter import PDFConverter
-from pipeline.transcript_generator import generate_transcript_html, EDGE_EXE
-from pipeline.generate_print_dataset_100 import TEMPLATES_9, render_form_page_with_stamps_and_sigs
-import pipeline.generate_print_dataset_100 as _gp100
+from pipeline.core.mock_data import generate_mock_student, generate_random_name
+from pipeline.data_gen.docx_filler import fill_document
+from pipeline.data_gen.pdf_converter import PDFConverter
+from pipeline.data_gen.transcript_generator import generate_transcript_html, EDGE_EXE
+from pipeline.data_gen.generate_print_dataset_100 import TEMPLATES_9, render_form_page_with_stamps_and_sigs
+import pipeline.data_gen.generate_print_dataset_100 as _gp100
 
 
 def apply_school_name_by_date(doc, doc_year):
@@ -148,7 +148,7 @@ def render_form_with_date_consistent_stamp(pdf_temp_path, t_id, doc_year, dpi=30
     có tên trường trên mộc khớp năm lập đơn (<2026: tên cũ, >=2026: tên mới).
     Chỉ tìm anchor ở nửa dưới trang (tránh bắt nhầm 'Kính gửi: Phòng Đào tạo' ở đầu trang).
     """
-    from pipeline.stamp_generator import create_handwritten_signature, create_circular_stamp
+    from pipeline.data_gen.stamp_generator import create_handwritten_signature, create_circular_stamp
 
     doc = fitz.open(pdf_temp_path)
     page = doc[0]
@@ -424,7 +424,7 @@ Thư mục này chứa **30 hồ sơ hoàn toàn mới** nằm ngoài toàn bộ
    - Mọi ảnh chụp khác góc của cùng một hồ sơ `FTEST_xxx` đều thuộc duy nhất tập kiểm thử cuối này (Zero Leakage).
 4. **Không tinh chỉnh lại mô hình sau khi mở kết quả**: Chỉ chạy lệnh đánh giá mù 1 lần chốt cuối:
    ```bash
-   python pipeline/evaluate_final_blind_test.py --mode real
+   python pipeline/evaluation/evaluate_final_blind_test.py --mode real
    ```
 """
     with open(readme_path, "w", encoding="utf-8") as f:

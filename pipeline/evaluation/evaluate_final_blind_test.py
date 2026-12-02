@@ -34,7 +34,7 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
@@ -42,7 +42,7 @@ _yolo_cfg_dir = os.path.join(BASE_DIR, ".temp", "ultralytics")
 os.makedirs(_yolo_cfg_dir, exist_ok=True)
 os.environ.setdefault("YOLO_CONFIG_DIR", _yolo_cfg_dir)
 
-from pipeline.inference_engine import (
+from pipeline.core.inference_engine import (
     DocumentLayoutAndOCR,
     DEFAULT_YOLO_WEIGHTS,
     DEFAULT_OCR_WEIGHTS,
@@ -87,7 +87,7 @@ def evaluate_blind_test(mode="clean", device=None, dataset_dir=None, use_scanner
     manifest_path = os.path.join(dataset_dir, "final_test_manifest.json")
     if not os.path.exists(manifest_path):
         raise FileNotFoundError(
-            f"Chưa tìm thấy {manifest_path}. Hãy chạy `python pipeline/generate_final_blind_test_30.py` trước."
+            f"Chưa tìm thấy {manifest_path}. Hãy chạy `python pipeline/data_gen/generate_final_blind_test_30.py` trước."
         )
 
     with open(manifest_path, "r", encoding="utf-8") as f:
@@ -119,7 +119,7 @@ def evaluate_blind_test(mode="clean", device=None, dataset_dir=None, use_scanner
     scanned_save_dir = None
     if use_scanner:
         from PIL import Image, ImageOps
-        from pipeline.document_scanner import default_scanner
+        from pipeline.core.document_scanner import default_scanner
         scanner = default_scanner
         scanned_save_dir = os.path.join(dataset_dir, f"{mode}_photos_scanned")
         os.makedirs(scanned_save_dir, exist_ok=True)

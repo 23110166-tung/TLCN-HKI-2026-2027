@@ -66,17 +66,17 @@ Hệ thống tách bạch hoàn toàn **Tầng nhận thức xác suất (AI: YO
 
 > **Phạm vi triển khai chuẩn khuyến nghị:** Từ chênh lệch giữa Tầng 1–2 (`75.14%` / `73.86%`) và Tầng 3 (`52.15%`), hệ thống khuyến nghị **quét đơn giấy (T01–T09) bằng máy scan văn phòng hoặc ứng dụng CamScanner / Adobe Scan** và **nộp trực tiếp tệp PDF/ảnh xuất từ cổng sinh viên đối với bảng điểm (T10)**.
 >
-> **Kiểm chứng hậu kiểm Positive + Negative KHÔNG VÒNG TRÒN cho Chữ ký & Mộc đỏ (162 lượt + ảnh chụp thật — chạy tái lập 100% bằng `python pipeline/verify_sig_stamp_pos_neg.py`, dùng tọa độ xóa GT cố định `sig_stamp_ground_truth_boxes.json` xóa TB `1.07%` diện tích trang, xuất `signature_stamp_pos_neg_verification.csv`):**
+> **Kiểm chứng hậu kiểm Positive + Negative KHÔNG VÒNG TRÒN cho Chữ ký & Mộc đỏ (162 lượt + ảnh chụp thật — chạy tái lập 100% bằng `python pipeline/evaluation/verify_sig_stamp_pos_neg.py`, dùng tọa độ xóa GT cố định `sig_stamp_ground_truth_boxes.json` xóa TB `1.07%` diện tích trang, xuất `signature_stamp_pos_neg_verification.csv`):**
 > - **Ảnh chụp giấy thật demo (`demo_samples/FTEST_021_IMG_3008.jpg` — RAW và qua đúng hàm `default_scanner.scan()`):** sau khi nắn phẳng `(2200×2933 → 1741×2444)`, E2E OCR đọc đúng `MSSV = 2211590` (`INVALID`), ảnh gốc nhận đúng `1/1` chữ ký & `1/1` mộc; trên ảnh xóa `0.40%–0.79%` diện tích theo GT cố định, **bản cũ (`LEGACY pre-v2.4`) báo nhầm `6–7 ký, 2 mộc`**, còn **bản `v2.7` báo đúng `0/0`** và kích hoạt `[R32]`/`[R33]`.
 > - **Tầng 1 (`BTEST_CLEAN`) & Tầng 2 (`BTEST_SIMSCAN`, 54 lượt/tầng):** trên cùng tập Negative GT độc lập, **bản cũ (`LEGACY`) chỉ đạt `0.0%` Sig TNR / `11.1%` Stamp TNR**; **bản `v2.7` đạt `100.0%` TNR (`27/27`)**, **Presence Recall `100.0%`**, **Exact-Count `100.0%` (`27/27`)**, chặn `[R32]`/`[R33]` `100%`.
 > - **Tầng 3b (`FTEST_REAL_SCANNED`, 54 lượt ảnh chụp bản in đen trắng thực tế):** trên tập Negative GT độc lập, **bản cũ (`LEGACY`) chỉ đạt `11.1%` / `11.1%` TNR**; **bản `v2.7` đạt `100.0%` TNR (`27/27`)**, **Presence Recall `100.0%` (`27/27` ký, `24/24` mộc)**, **Exact-Count `88.9%` (`24/27`)** *(3 ca `T08` là `FTEST_022–024` có chữ ký Trưởng khoa đè trực tiếp trong mộc in đen trắng nên đếm `2/3` chữ ký ngoài)*, chặn `[R32]`/`[R33]` `100%`.
 > - **Ghi chú phương pháp luận trung thực:** Đây là kiểm chứng hậu kiểm nội miền (in-domain post-audit verification) trên mẫu chữ ký vẽ sẵn, **tách biệt hoàn toàn khỏi kết quả kiểm thử mù đóng băng 1 lần chạy ban đầu (`20/30`, `75.14%`)**.
 >
-> **Bản vá hậu kiểm chống Fail-Open, đồng bộ danh mục & định vị HITL (`v2.7` — áp dụng cho bản Demo, hồi quy `23/30` sạch, `21/30` simscan, `0/2` FAR, KHÔNG gọi là kết quả mù):** Đồng bộ đủ 5 học phần Anh văn (`ENGL130137`–`ENGL530537`) vào `rule_engine.py`; bổ sung luật chuyển HITL `[R34]` cho đủ **8/8 biểu mẫu có in ô SĐT (`T01, T03, T04, T05, T06, T07, T08, T09`)** (chặn ca `BTEST_011`; không ép SĐT trên `T02` vì phôi `T02` không in ô SĐT) và `[R4C]` (thiếu điểm/mã môn trên đơn chuyển điểm `T04`/`T07`, chặn ca `BTEST_021 simscan`); sửa tách cột dọc bảng `T07` đọc đủ `5/5` điểm `10` (`BTEST_019`/`021` chuẩn đạt `VALID 100%`); đổi thông điệp sang *đề xuất tiếp nhận (cán bộ xác nhận cuối)*, bổ sung cảnh báo nhắc bật Auto-Scanner khi nạp ảnh chụp camera, sửa nhãn `Nơi cấp chứng chỉ` (`T07`), chuẩn hóa `&` tên khoa, nhãn Confidence và phiên bản ONNX/PyTorch động; vượt qua **60/60** unit test gốc (`FAR = 0.00%`) + **14/14** unit test luật hậu kiểm (`pipeline/test_post_audit_rules.py`). *(Ghi chú thêm về script chấm mù `run_frozen_blind_test_v2.py`: trên đơn `T04`/`T05` có 2 cột mã môn giống nhau nên manifest đếm lặp mỗi mã 2–4 lần khiến tỷ lệ mã học phần `71%` trong CSV mù là mức bảo thủ thấp hơn thực tế.)*
+> **Bản vá hậu kiểm chống Fail-Open, đồng bộ danh mục & định vị HITL (`v2.7` — áp dụng cho bản Demo, hồi quy `23/30` sạch, `21/30` simscan, `0/2` FAR, KHÔNG gọi là kết quả mù):** Đồng bộ đủ 5 học phần Anh văn (`ENGL130137`–`ENGL530537`) vào `rule_engine.py`; bổ sung luật chuyển HITL `[R34]` cho đủ **8/8 biểu mẫu có in ô SĐT (`T01, T03, T04, T05, T06, T07, T08, T09`)** (chặn ca `BTEST_011`; không ép SĐT trên `T02` vì phôi `T02` không in ô SĐT) và `[R4C]` (thiếu điểm/mã môn trên đơn chuyển điểm `T04`/`T07`, chặn ca `BTEST_021 simscan`); sửa tách cột dọc bảng `T07` đọc đủ `5/5` điểm `10` (`BTEST_019`/`021` chuẩn đạt `VALID 100%`); đổi thông điệp sang *đề xuất tiếp nhận (cán bộ xác nhận cuối)*, bổ sung cảnh báo nhắc bật Auto-Scanner khi nạp ảnh chụp camera, sửa nhãn `Nơi cấp chứng chỉ` (`T07`), chuẩn hóa `&` tên khoa, nhãn Confidence và phiên bản ONNX/PyTorch động; vượt qua **60/60** unit test gốc (`FAR = 0.00%`) + **14/14** unit test luật hậu kiểm (`pipeline/evaluation/test_post_audit_rules.py`). *(Ghi chú thêm về script chấm mù `run_frozen_blind_test_v2.py`: trên đơn `T04`/`T05` có 2 cột mã môn giống nhau nên manifest đếm lặp mỗi mã 2–4 lần khiến tỷ lệ mã học phần `71%` trong CSV mù là mức bảo thủ thấp hơn thực tế.)*
 
 ### 3. An toàn Rule Engine (60 ca biên) & Thực nghiệm HITL đối chứng chéo 90 lượt (RQ4)
 
-- **Kiểm thử đơn vị Rule Engine (`pipeline/test_rule_engine_boundary.py`):** Khớp kỳ vọng **60 / 60 (100.00%)**, **FAR = 0.00% (0/42)**, **FRR = 0.00% (0/18)**, kích hoạt cờ HITL đúng **42 / 42** ca bất thường.
+- **Kiểm thử đơn vị Rule Engine (`pipeline/evaluation/test_rule_engine_boundary.py`):** Khớp kỳ vọng **60 / 60 (100.00%)**, **FAR = 0.00% (0/42)**, **FRR = 0.00% (0/18)**, kích hoạt cờ HITL đúng **42 / 42** ca bất thường.
 - **Thực nghiệm bấm giờ HITL 90 lượt thực tế (`hitl_raw_timing_logs.csv`, `N = 3` người tham gia, 45 `MANUAL` + 45 `AI_HITL`, 0 vi phạm Memory Bias):**
   - **Công sức thao tác thực tế của người (`Review + Edit + Confirm`):** Giảm **66.11%** theo trung vị (`105.50s → 35.75s`) và **61.91%** theo trung bình (`102.92s → 39.20s`).
   - **Tổng thời gian gồm cả chờ AI đồng bộ:** Giảm **13.42%** theo trung vị (`105.71s → 91.52s`, do thời gian chờ AI chạy đồng bộ chiếm trung bình `58.5s`/hồ sơ → có thể triệt tiêu bằng hàng đợi chạy nền bất đồng bộ).
@@ -105,15 +105,31 @@ HCMUTE_DocAI_Demo_Package/
 ├── Slide_Bao_Ve_TLCN_Hoi_Dong.pptx             # Bộ 19 slide bảo vệ trước Hội đồng (kèm 90 lượt HITL thật & Slide 16 hậu kiểm v2.7)
 ├── Kich_Ban_Bao_Ve_TLCN_Hoi_Dong.docx          # Kịch bản thuyết trình 15 phút (đủ 19 slide) & 13 câu hỏi phản biện
 ├── Bao_Cao_Tien_Do_Tuan_*.xlsx                 # Báo cáo tiến độ hàng tuần (Tuần 5–8)
-├── pipeline/                                   # Mã nguồn xử lý, huấn luyện, thẩm định và đánh giá
-│   ├── document_scanner.py                     # Tiền xử lý nắn phẳng phối cảnh & Magic Color
-│   ├── inference_engine.py                     # Pipeline YOLOv11n + VietOCR + căn cột bảng điểm cv2
-│   ├── rule_engine.py                          # Động cơ quy chế học vụ HCMUTE (R1x–R5x, T01–T10)
-│   ├── test_rule_engine_boundary.py            # Bộ kiểm thử đơn vị 60 ca biên độc lập
-│   ├── test_post_audit_rules.py                # Bộ kiểm thử 14 ca luật hậu kiểm (R34, R4C, Anh văn 4–5)
-│   ├── verify_sig_stamp_pos_neg.py             # Kiểm chứng Pos+Neg không vòng tròn cho chữ ký & mộc
-│   ├── run_frozen_blind_test_v2.py             # Đánh giá Strictly Blind Hold-Out v2 (BTEST)
-│   └── hitl_fair_protocol.py                   # Giao thức lập lịch & phân tích HITL 90 lượt
+├── pipeline/                                   # Mã nguồn phân tầng sạch theo 4 phân hệ (26 mô-đun)
+│   ├── core/                                   # 7 mô-đun lõi vận hành hệ thống
+│   │   ├── ontology.py                         # Định nghĩa 18 lớp bố cục & màu sắc
+│   │   ├── document_scanner.py                 # Tiền xử lý nắn phẳng phối cảnh & Magic Color
+│   │   ├── inference_engine.py                 # Pipeline YOLOv11n + VietOCR + căn cột bảng điểm cv2
+│   │   ├── rule_engine.py                      # Động cơ quy chế học vụ HCMUTE (R1x–R5x, T01–T10)
+│   │   ├── curriculum_data.py                  # Danh mục chương trình đào tạo HCMUTE
+│   │   ├── mock_data.py                        # Kho học phần & dữ liệu chuẩn hóa
+│   │   └── hitl_fair_protocol.py               # Giao thức lập lịch & phân tích HITL 90 lượt
+│   ├── training/                               # 4 script chuẩn bị dữ liệu & huấn luyện học sâu
+│   │   ├── prepare_domain_adaptation_dataset.py
+│   │   ├── train_yolov11_domain_adaptation.py
+│   │   ├── generate_crop_ocr_dataset.py
+│   │   └── train_vietocr_finetune.py
+│   ├── evaluation/                             # 7 script unit test, blind test & benchmark RQ3–RQ5
+│   │   ├── test_rule_engine_boundary.py        # Bộ kiểm thử đơn vị 60 ca biên độc lập
+│   │   ├── test_post_audit_rules.py            # Bộ kiểm thử 14 ca luật hậu kiểm v2.7
+│   │   ├── verify_sig_stamp_pos_neg.py         # Kiểm chứng Pos+Neg không vòng tròn cho chữ ký & mộc
+│   │   ├── run_frozen_blind_test_v2.py         # Đánh giá Strictly Blind Hold-Out v2 (BTEST)
+│   │   ├── evaluate_final_blind_test.py        # Đánh giá bộ 30 hồ sơ FTEST trên 3 tầng
+│   │   ├── benchmark_yolo_onnx.py              # Benchmark PyTorch vs ONNX Runtime
+│   │   └── benchmark_end_to_end_system.py      # Benchmark độ trễ toàn trình CPU/GPU
+│   └── data_gen/                               # 8 tiện ích sinh biểu mẫu & mô phỏng quét
+│       ├── docx_filler.py, pdf_converter.py, stamp_generator.py, transcript_generator.py
+│       └── yolo_extractor.py, scan_simulator.py, generate_print_dataset_100.py, generate_final_blind_test_30.py
 ├── HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2/  # Trọng số YOLO (.pt/.onnx), CSV thực nghiệm & biểu đồ
 ├── HCMUTE_VietOCR_Finetuned_Artifacts/         # Trọng số VietOCR fine-tuned (.pth) & kết quả RQ1
 ├── demo_samples/                               # 7 tệp mẫu Live Demo Hội đồng (BTEST_002/020/025/028, FTEST_021, transcript_sample_046)

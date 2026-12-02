@@ -29,7 +29,7 @@ from dataclasses import dataclass, field, asdict
 from datetime import date, datetime
 from difflib import SequenceMatcher
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
@@ -52,7 +52,7 @@ STATUS_VALID, STATUS_WARNING, STATUS_INVALID = "VALID", "WARNING", "INVALID"
 # =====================================================================
 
 # Yêu cầu chữ ký / con dấu / trường bắt buộc theo từng loại biểu mẫu.
-# Nguồn: mô tả nghiệp vụ trong pipeline/generate_print_dataset_100.py (TEMPLATES_9).
+# Nguồn: mô tả nghiệp vụ trong pipeline/data_gen/generate_print_dataset_100.py (TEMPLATES_9).
 # "required_fields": mỗi phần tử là 1 trường hoặc tuple các trường thay thế nhau (chỉ cần 1).
 FORM_REQUIREMENTS = {
     "T01_DIEM_I": {
@@ -139,7 +139,7 @@ UNKNOWN_FORM = {
     "signers": "Tối thiểu chữ ký người làm đơn",
 }
 
-# Thang quy đổi điểm – khớp với pipeline/transcript_generator.get_grade_info
+# Thang quy đổi điểm – khớp với pipeline/data_gen/transcript_generator.get_grade_info
 # (ngưỡng điểm 10 tối thiểu, điểm hệ 4, điểm chữ)
 GRADE_SCALE = [
     (9.0, 4.0, "A+"),
@@ -329,7 +329,7 @@ def build_course_catalog():
         entry["credits"].add(int(credits))
 
     try:
-        from pipeline.curriculum_data import CURRICULUM_DATABASE
+        from pipeline.core.curriculum_data import CURRICULUM_DATABASE
         for program in CURRICULUM_DATABASE.values():
             for _, _, courses in program["semesters"]:
                 for code, name, credits in courses:
@@ -337,7 +337,7 @@ def build_course_catalog():
     except Exception:
         pass
     try:
-        from pipeline.mock_data import COURSES_POOL
+        from pipeline.core.mock_data import COURSES_POOL
         for c in COURSES_POOL:
             _add(c["code"], c["name"], c["credits"])
     except Exception:

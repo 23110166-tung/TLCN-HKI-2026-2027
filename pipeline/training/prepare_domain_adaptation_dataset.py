@@ -23,7 +23,7 @@ import zipfile
 import numpy as np
 from collections import defaultdict
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
@@ -39,7 +39,7 @@ try:
 except ImportError:
     raise ImportError("Vui lòng cài đặt albumentations: pip install albumentations")
 
-from pipeline.ontology import CLASS_NAMES, CLASS_MAP
+from pipeline.core.ontology import CLASS_NAMES, CLASS_MAP
 
 REAL_DATASET_DIR = os.path.join(BASE_DIR, "dataset_yolo_real_world")
 SYNTHETIC_DATASET_DIR = os.path.join(BASE_DIR, "dataset_yolo")

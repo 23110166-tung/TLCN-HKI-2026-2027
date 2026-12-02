@@ -17,7 +17,7 @@ import argparse
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 import numpy as np
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
@@ -38,9 +38,9 @@ try:
 except ImportError:
     YOLO = None
 
-from pipeline.ontology import CLASS_NAMES, CLASS_MAP, CLASS_COLORS
-from pipeline.rule_engine import AcademicRuleEngine, format_report
-from pipeline.mock_data import COURSES_POOL
+from pipeline.core.ontology import CLASS_NAMES, CLASS_MAP, CLASS_COLORS
+from pipeline.core.rule_engine import AcademicRuleEngine, format_report
+from pipeline.core.mock_data import COURSES_POOL
 
 # Trọng số mặc định (tải về từ Kaggle – không commit lên GitHub do > 100MB)
 DOMAIN_ADAPTED_V2_YOLO_WEIGHTS = os.path.join(
@@ -115,7 +115,7 @@ def _build_known_courses():
         _add(c["code"], c["name"], c.get("credits"))
 
     try:
-        from pipeline.curriculum_data import CURRICULUM_DATABASE
+        from pipeline.core.curriculum_data import CURRICULUM_DATABASE
         for program in CURRICULUM_DATABASE.values():
             for _, _, courses in program.get("semesters", []):
                 for code, name, credits in courses:

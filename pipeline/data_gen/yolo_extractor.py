@@ -8,9 +8,9 @@ import os
 import random
 import fitz # PyMuPDF
 from PIL import Image, ImageDraw, ImageFont
-from pipeline.ontology import CLASS_NAMES, CLASS_MAP, CLASS_COLORS
-from pipeline.stamp_generator import create_circular_stamp, create_handwritten_signature
-from pipeline.scan_simulator import apply_scan_effects
+from pipeline.core.ontology import CLASS_NAMES, CLASS_MAP, CLASS_COLORS
+from pipeline.data_gen.stamp_generator import create_circular_stamp, create_handwritten_signature
+from pipeline.data_gen.scan_simulator import apply_scan_effects
 
 def calculate_iou(box1, box2):
     """Calculates Intersection over Union for two [x0, y0, x1, y1] boxes."""

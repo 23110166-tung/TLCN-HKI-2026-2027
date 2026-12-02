@@ -41,7 +41,7 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
@@ -49,12 +49,12 @@ _yolo_cfg_dir = os.path.join(BASE_DIR, ".temp", "ultralytics")
 os.makedirs(_yolo_cfg_dir, exist_ok=True)
 os.environ.setdefault("YOLO_CONFIG_DIR", _yolo_cfg_dir)
 
-from pipeline.mock_data import generate_random_name
-from pipeline.docx_filler import fill_document
-from pipeline.pdf_converter import PDFConverter
-from pipeline.transcript_generator import generate_transcript_html, EDGE_EXE
-from pipeline.generate_print_dataset_100 import TEMPLATES_9
-from pipeline.generate_final_blind_test_30 import (
+from pipeline.core.mock_data import generate_random_name
+from pipeline.data_gen.docx_filler import fill_document
+from pipeline.data_gen.pdf_converter import PDFConverter
+from pipeline.data_gen.transcript_generator import generate_transcript_html, EDGE_EXE
+from pipeline.data_gen.generate_print_dataset_100 import TEMPLATES_9
+from pipeline.data_gen.generate_final_blind_test_30 import (
     apply_school_name_by_date,
     render_form_with_date_consistent_stamp,
     render_clean_pdf_no_overlay,
@@ -63,7 +63,7 @@ from pipeline.generate_final_blind_test_30 import (
     load_existing_identities,
     generate_unique_student,
 )
-from pipeline.inference_engine import (
+from pipeline.core.inference_engine import (
     DocumentLayoutAndOCR,
     DEFAULT_YOLO_WEIGHTS,
     DEFAULT_OCR_WEIGHTS,

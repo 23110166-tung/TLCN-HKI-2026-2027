@@ -49,7 +49,7 @@ if os.path.exists(torch_lib):
 from ultralytics import YOLO
 import onnxruntime as ort
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MODEL_DIR = os.path.join(BASE_DIR, "HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2")
 PT_PATH = os.path.join(MODEL_DIR, "yolo11_domain_adapted_best.pt")
 ONNX_PATH = os.path.join(MODEL_DIR, "yolo11_domain_adapted_best.onnx")

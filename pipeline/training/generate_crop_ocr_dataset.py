@@ -40,11 +40,11 @@ try:
 except ImportError:
     fitz = None
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from pipeline.ontology import CLASS_MAP, CLASS_NAMES
+from pipeline.core.ontology import CLASS_MAP, CLASS_NAMES
 
 # Non-text classes that should not be used for OCR fine-tuning
 NON_TEXT_CLASSES = {"stamp", "signature"}

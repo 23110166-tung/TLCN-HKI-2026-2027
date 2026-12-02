@@ -25,11 +25,11 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from pipeline.rule_engine import AcademicRuleEngine, STATUS_VALID, STATUS_WARNING, STATUS_INVALID
+from pipeline.core.rule_engine import AcademicRuleEngine, STATUS_VALID, STATUS_WARNING, STATUS_INVALID
 
 
 def build_boundary_test_suite():

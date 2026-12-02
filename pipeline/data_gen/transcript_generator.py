@@ -15,12 +15,12 @@ from PIL import Image, ImageDraw, ImageFont
 from selenium import webdriver
 from selenium.webdriver.edge.options import Options
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from pipeline.ontology import CLASS_MAP, CLASS_NAMES
-from pipeline.curriculum_data import CURRICULUM_DATABASE
+from pipeline.core.ontology import CLASS_MAP, CLASS_NAMES
+from pipeline.core.curriculum_data import CURRICULUM_DATABASE
 
 EDGE_EXE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 

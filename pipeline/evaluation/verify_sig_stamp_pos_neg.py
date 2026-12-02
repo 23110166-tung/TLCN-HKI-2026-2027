@@ -16,7 +16,7 @@ Lưu ý minh bạch học thuật:
   sẵn có (không thay thế kết quả kiểm thử mù đóng băng 1 lần chạy ban đầu `20/30, 75.14%`).
 
 Cách chạy từ thư mục gốc dự án hoặc HCMUTE_DocAI_Demo_Package:
-  python pipeline/verify_sig_stamp_pos_neg.py
+  python pipeline/evaluation/verify_sig_stamp_pos_neg.py
 """
 import os
 import sys
@@ -28,7 +28,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("YOLO_CONFIG_DIR", os.path.join(BASE_DIR, ".temp", "ultralytics"))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
@@ -40,8 +40,8 @@ if sys.platform == "win32":
         pass
 
 import torch
-from pipeline.inference_engine import DocumentLayoutAndOCR, CLASS_NAMES
-from pipeline.document_scanner import default_scanner
+from pipeline.core.inference_engine import DocumentLayoutAndOCR, CLASS_NAMES
+from pipeline.core.document_scanner import default_scanner
 
 
 def erase_boxes_with_bg(img_pil, boxes, pad=18):

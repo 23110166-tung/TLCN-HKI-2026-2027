@@ -15,19 +15,19 @@ import subprocess
 import fitz # PyMuPDF
 from PIL import Image, ImageDraw, ImageFont
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from pipeline.mock_data import generate_mock_student, generate_random_name
-from pipeline.docx_filler import fill_document
-from pipeline.pdf_converter import PDFConverter
-from pipeline.transcript_generator import generate_transcript_html, EDGE_EXE
-from pipeline.stamp_generator import (
+from pipeline.core.mock_data import generate_mock_student, generate_random_name
+from pipeline.data_gen.docx_filler import fill_document
+from pipeline.data_gen.pdf_converter import PDFConverter
+from pipeline.data_gen.transcript_generator import generate_transcript_html, EDGE_EXE
+from pipeline.data_gen.stamp_generator import (
     create_handwritten_signature,
     create_circular_stamp
 )
-from pipeline.ontology import CLASS_MAP
+from pipeline.core.ontology import CLASS_MAP
 
 TEMPLATES_9 = [
     {

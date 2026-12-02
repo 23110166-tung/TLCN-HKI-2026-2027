@@ -34,7 +34,7 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ARTIFACT_DIR = os.path.join(BASE_DIR, "HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2")
 DEMO_ARTIFACT_DIR = os.path.join(
     BASE_DIR, "HCMUTE_DocAI_Demo_Package", "HCMUTE_YOLOv11_Domain_Adaptation_Artifacts_v2"
@@ -174,7 +174,7 @@ Chạy bằng 1-click `run_hitl_timer.bat` (hoặc `streamlit run hitl_timer_app
 ## 5. Chấm điểm độc lập & tổng hợp báo cáo
 Nhấn nút **Chạy phân tích & Chấm điểm độc lập** ngay trên Tab 3 của `hitl_timer_app.py` hoặc chạy lệnh:
 ```bash
-python pipeline/hitl_fair_protocol.py --analyze
+python pipeline/core/hitl_fair_protocol.py --analyze
 ```
 """
     with open(GUIDE_MD, "w", encoding="utf-8") as f:
