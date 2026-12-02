@@ -176,7 +176,7 @@ st.markdown(f"""
 # 2. KHỞI TẠO VÀ CACHE MÔ HÌNH HỌC SÂU (YOLOV11 + VIETOCR)
 # =====================================================================
 @st.cache_resource(show_spinner=False)
-def get_inference_engine(yolo_weight_path, conf_threshold, device, engine_version="v2.7_r34_full_and_scanner_guard"):
+def get_inference_engine(yolo_weight_path, conf_threshold, device, engine_version="v2.7.1_kb_provenance_r4d"):
     """Nạp mô hình 1 lần duy nhất vào bộ nhớ RAM/VRAM để tăng tốc suy luận."""
     engine = DocumentLayoutAndOCR(
         yolo_model_path=yolo_weight_path,
@@ -349,7 +349,7 @@ with st.sidebar:
                 glob.glob(os.path.join(demo_dir, "*.png")) + glob.glob(os.path.join(demo_dir, "*.jpg"))
             )
             DEMO_LABELS = {
-                "BTEST_002.png": "BTEST_002.png — T01 Đơn điểm I (Hợp lệ - VALID)",
+                "BTEST_002.png": "BTEST_002.png — T01 Đơn điểm I (Cảnh báo [R4D] mã suy luận KB → HITL)",
                 "BTEST_025.png": "BTEST_025.png — T09 Đơn miễn thi (Hợp lệ - VALID)",
                 "BTEST_020.png": "BTEST_020.png — T07 Gài lỗi MSSV 7 số (Chặn INVALID)",
                 "FTEST_021.png": "FTEST_021.png — T07 Gài lỗi MSSV 7 số bản sạch (Chặn INVALID)",
@@ -773,11 +773,32 @@ with tab2:
         st.markdown("---")
         st.markdown("#### 📊 Bảng Điểm & Học Phần Trích Xuất (Gom Cụm Dòng Trục Y)")
         if courses:
+            def _format_code_source(src_val):
+                s = str(src_val or "").upper()
+                if s == "KB_INFERRED":
+                    return "⚠️ [Suy luận từ KB — cần xác nhận mã trên giấy]"
+                if s == "HITL_VERIFIED":
+                    return "✅ Đã xác nhận bởi cán bộ (HITL)"
+                return "✅ Đọc trực tiếp (OCR)"
+
+            kb_inferred_rows = [
+                c.get("course_code", "")
+                for c in courses
+                if str(c.get("course_code_source", "")).upper() == "KB_INFERRED"
+            ]
+            if kb_inferred_rows:
+                st.warning(
+                    f"⚠️ **Cảnh báo nguồn mã học phần (`[R4D]` — {len(kb_inferred_rows)} dòng):** "
+                    f"Cột Mã MH không có bbox OCR trực tiếp nên hệ thống suy luận tạm từ Tên học phần qua Knowledge Base "
+                    f"(`{', '.join(kb_inferred_rows)}`). Vui lòng đối chiếu ảnh gốc và bấm **✏️ Chỉnh sửa / Xác nhận (HITL)** để xác nhận mã trên giấy!"
+                )
+
             course_display_list = []
             for idx, c in enumerate(courses, 1):
                 course_display_list.append({
                     "STT": idx,
                     "Mã học phần": c.get("course_code", "N/A"),
+                    "Nguồn mã học phần": _format_code_source(c.get("course_code_source")),
                     "Tên học phần": c.get("course_name", "N/A"),
                     "Số tín chỉ": c.get("credits", "N/A"),
                     "Điểm trích xuất (Hệ 10 | 4 | Chữ)": c.get("score", "N/A"),
@@ -875,25 +896,33 @@ with tab2:
             st.markdown("#### 3️⃣ Chỉnh sửa Bảng Điểm & Học Phần (Thêm / Sửa / Xóa dòng)")
             st.caption("💡 **Mẹo:** Bạn có thể click trực tiếp vào ô để **Sửa**, click vào dòng cuối có dấu `+` để **Thêm dòng môn học**, hoặc chọn dòng và nhấn phím **Delete** trên bàn phím để **Xóa dòng**.")
 
-            # Chuẩn bị DataFrame cho data_editor
+            # Chuẩn bị DataFrame cho data_editor (giữ rõ nguồn gốc mã học phần để cán bộ đối chiếu)
             table_rows_data = []
             for c in courses:
+                _src = str(c.get("course_code_source", "")).upper()
+                _src_lbl = (
+                    "⚠️ Suy luận từ KB — cần xác nhận mã trên giấy" if _src == "KB_INFERRED"
+                    else ("✅ Đã xác nhận (HITL)" if _src == "HITL_VERIFIED" else "✅ Đọc trực tiếp (OCR)")
+                )
                 table_rows_data.append({
                     "Mã học phần": str(c.get("course_code", "")),
+                    "Nguồn mã (Trước xác nhận)": _src_lbl,
                     "Tên học phần": str(c.get("course_name", "")),
                     "Số tín chỉ": str(c.get("credits", "")),
                     "Điểm (Hệ 10)": str(c.get("score", ""))
                 })
             if not table_rows_data:
-                table_rows_data.append({"Mã học phần": "", "Tên học phần": "", "Số tín chỉ": "", "Điểm (Hệ 10)": ""})
+                table_rows_data.append({"Mã học phần": "", "Nguồn mã (Trước xác nhận)": "Nhập thủ công", "Tên học phần": "", "Số tín chỉ": "", "Điểm (Hệ 10)": ""})
 
             df_edit_courses = pd.DataFrame(table_rows_data)
             edited_courses_df = st.data_editor(
                 df_edit_courses,
                 num_rows="dynamic",
                 use_container_width=True,
+                disabled=["Nguồn mã (Trước xác nhận)"],
                 column_config={
                     "Mã học phần": st.column_config.TextColumn(help="VD: MOBI330980, MATH141701", required=True),
+                    "Nguồn mã (Trước xác nhận)": st.column_config.TextColumn(help="Cho biết mã đọc trực tiếp từ OCR hay suy luận từ Knowledge Base"),
                     "Tên học phần": st.column_config.TextColumn(help="Tên đầy đủ của môn học", required=True),
                     "Số tín chỉ": st.column_config.TextColumn(help="Số tín chỉ (VD: 3, 4)"),
                     "Điểm (Hệ 10)": st.column_config.TextColumn(help="VD: 8.6, 6.4, 0.0", required=True),
@@ -964,6 +993,7 @@ with tab2:
                 if c_code or c_name:
                     new_courses_list.append({
                         "course_code": c_code,
+                        "course_code_source": "HITL_VERIFIED",
                         "course_name": c_name,
                         "credits": c_cred,
                         "score": c_score,

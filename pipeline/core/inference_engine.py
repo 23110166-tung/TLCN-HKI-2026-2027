@@ -478,9 +478,17 @@ class DocumentLayoutAndOCR:
                 continue
 
             # Grounding cho các bảng không có khung kẻ lưới (vd T08 Đơn xin học môn thay thế)
+            # Theo dõi nguồn gốc mã học phần (Provenance Flag): phân biệt đọc trực tiếp từ OCR vs suy luận từ KB
+            raw_code_valid = bool(raw_code) and not _is_ocr_hallucination(raw_code)
             can_code, can_name, can_cred, sim = ground_course(raw_code, raw_name)
             if can_code and (sim >= 0.72 or re.match(r"^[A-Z]{2,5}\d{5,6}$", can_code)):
                 entry["course_code"] = can_code
+                entry["course_code_source"] = "OCR" if raw_code_valid else "KB_INFERRED"
+                if raw_code_valid:
+                    entry["raw_course_code_ocr"] = raw_code
+            elif raw_code_valid:
+                entry["course_code_source"] = "OCR"
+                entry["raw_course_code_ocr"] = raw_code
             if can_name:
                 entry["course_name"] = can_name
             if not entry.get("credits") and can_cred:
@@ -2223,9 +2231,10 @@ class DocumentLayoutAndOCR:
                 continue
 
             code_norm = _normalize_course_code_ocr(code_raw)
+            has_raw_code = bool(code_norm) and not _is_ocr_hallucination(code_raw)
             can_code, can_name, can_cred, sim = ground_course(code_norm, name_raw)
             row_pos = len(matched_rows)
-            matched_rows.append([py0, py1, code_conf, can_code, can_name, can_cred, sim])
+            matched_rows.append([py0, py1, code_conf, can_code, can_name, can_cred, sim, has_raw_code, code_norm])
             if not re.match(r"^[A-Z]{2,5}\d{5,6}$", can_code) and sim < 0.72:
                 merged_pil, has_m = self._crop_tight_ink(img_pil.crop((x_code_0, py0, x_name_1, py1)))
                 if has_m:
@@ -2238,6 +2247,8 @@ class DocumentLayoutAndOCR:
                 m_split = re.match(r"^([A-Za-z]{2,5}\s*[A-Za-z0-9]{5,7})\s+(.*)$", m_txt.strip())
                 if m_split:
                     matched_rows[row_pos][3:7] = list(ground_course(m_split.group(1), m_split.group(2)))
+                    matched_rows[row_pos][7] = True
+                    matched_rows[row_pos][8] = _normalize_course_code_ocr(m_split.group(1))
 
         valid_rows = [
             mr for mr in matched_rows
@@ -2247,7 +2258,7 @@ class DocumentLayoutAndOCR:
         # Giai đoạn 4C: Batch OCR toàn bộ cột Số TC, Điểm hệ 10, Điểm hệ 4, Điểm chữ cho các dòng hợp lệ
         grade_crops = []
         grade_indices = []
-        for py0, py1, code_conf, can_code, can_name, can_cred, sim in valid_rows:
+        for py0, py1, code_conf, can_code, can_name, can_cred, sim, _has_raw_code, _raw_code_norm in valid_rows:
             idxs = [None, None, None, None]
             for j, (gx0, gx1) in enumerate(((x_cred_0, x_cred_1), (x_s10_0, x_s10_1), (x_s4_0, x_s4_1), (x_let_0, x_let_1))):
                 gx0_c, gx1_c = max(0, int(gx0)), min(w_img, int(gx1))
@@ -2262,7 +2273,7 @@ class DocumentLayoutAndOCR:
         grade_outs = self._ocr_batch(grade_crops) if grade_crops else []
 
         extracted_courses = []
-        for (py0, py1, code_conf, can_code, can_name, can_cred, _), (i_cr, i_s10, i_s4, i_let) in zip(valid_rows, grade_indices):
+        for (py0, py1, code_conf, can_code, can_name, can_cred, _, has_raw_code, raw_code_norm), (i_cr, i_s10, i_s4, i_let) in zip(valid_rows, grade_indices):
             cred_text = ""
             if i_cr is not None:
                 c_raw, _ = grade_outs[i_cr]
@@ -2310,6 +2321,7 @@ class DocumentLayoutAndOCR:
             row_scores = [x for x in (s10_text, s4_text, let_text) if x]
             row_entry = {
                 "course_code": can_code,
+                "course_code_source": "OCR" if has_raw_code else "KB_INFERRED",
                 "course_name": can_name,
                 "credits": cred_text,
                 "score": " | ".join(row_scores) if row_scores else "",
@@ -2644,7 +2656,9 @@ class DocumentLayoutAndOCR:
             if not re.match(r"^[A-Z]{2,5}\d{5,6}$", code_text) and re.match(r"^[A-Z]{2,5}\d{5,6}$", _normalize_course_code_ocr(name_text)):
                 code_text, name_text = _normalize_course_code_ocr(name_text), code_text
 
-            # Grounding với Knowledge Base đầy đủ của HCMUTE
+            # Grounding với Knowledge Base đầy đủ của HCMUTE (có lưu Provenance Flag)
+            raw_code_before_kb = str(code_text or "").strip()
+            has_raw_code_ocr = bool(raw_code_before_kb) and not _is_ocr_hallucination(raw_code_before_kb)
             canonical_code, canonical_name, canonical_cred, sim = ground_course(code_text, name_text)
             # Chỉ giữ dòng thực sự là môn học (hoặc khớp Knowledge Base, hoặc có mã môn hợp lệ)
             is_valid_code = bool(re.match(r"^[A-Z]{2,5}\d{5,6}$", canonical_code))
@@ -2661,12 +2675,15 @@ class DocumentLayoutAndOCR:
             if len(code_text) >= 3 or len(name_text) >= 4:
                 row_record = {
                     "course_code": code_text,
+                    "course_code_source": "OCR" if has_raw_code_ocr else "KB_INFERRED",
                     "course_name": name_text,
                     "score": score_text,
                     "scores": [score_text] if score_text else [],
                     "credits": cred_text,
                     "row_box": [tx, ty + ry0, tx + tw, ty + ry1]
                 }
+                if has_raw_code_ocr:
+                    row_record["raw_course_code_ocr"] = raw_code_before_kb
                 extracted_courses.append(row_record)
 
         if extracted_courses:

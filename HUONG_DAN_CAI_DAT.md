@@ -93,12 +93,12 @@ HCMUTE_DocAI_Demo_Package/
    - **Tab 1 & Tab 2 (Thẩm định & Hậu kiểm HITL):** Nhấn chạy phân tích để xem khung phát hiện bố cục, dấu hiệu chữ ký/mộc đỏ, bảng học phần và phán quyết `VALID / WARNING / INVALID`. Khi chỉnh sửa trực tiếp bất kỳ ô dữ liệu nào trên bảng HITL, **Academic Rule Engine** lập tức tái thẩm định theo thời gian thực.
    - **Tab 3 (Tra cứu CTĐT & Quy chế):** Xem danh mục mã học phần và 5 nhóm luật thẩm định (`R1x`–`R5x`), bao gồm nguyên tắc xử lý tên trường lịch sử theo mốc `01/01/2026`.
    - **Tab 4 (Báo cáo thực nghiệm):** Xem trực quan các bảng số liệu đã kiểm chứng (RQ1–RQ5, kiểm thử mù 3 tầng, benchmark ONNX/End-to-End và kết quả thực nghiệm HITL).
-3. **Chạy kiểm thử tự động bộ 60 ca biên Rule Engine & 14 ca luật hậu kiểm (không cần GPU):**
+3. **Chạy kiểm thử tự động bộ 60 ca biên Rule Engine & 17 ca luật hậu kiểm (không cần GPU):**
    ```bash
    python pipeline/evaluation/test_rule_engine_boundary.py
    python pipeline/evaluation/test_post_audit_rules.py
    ```
-   Kết quả kỳ vọng: `60/60 (100.00%)`, `FAR = 0.00%`, `FRR = 0.00%` và `14/14 PASS`.
+   Kết quả kỳ vọng: `60/60 (100.00%)`, `FAR = 0.00%`, `FRR = 0.00%` và `17/17 PASS`.
 
 ---
 

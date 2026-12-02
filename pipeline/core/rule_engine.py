@@ -814,6 +814,20 @@ class AcademicRuleEngine:
                                               "course_code", code))
                     seen.setdefault(code, idx)
 
+                if str(row.get("course_code_source", "")).upper() == "KB_INFERRED":
+                    out.append(RuleResult(
+                        "R4D",
+                        "Nguồn mã học phần (Suy luận từ KB)",
+                        WARNING,
+                        False,
+                        f"{tag}: mã '{code}' [Suy luận từ KB — cần xác nhận mã trên giấy] (không có bbox/OCR trực tiếp cột Mã MH, chỉ suy ra từ Tên học phần).",
+                        "course_code",
+                        code,
+                    ))
+                    row_report["course_code_source"] = "KB_INFERRED"
+                elif row.get("course_code_source"):
+                    row_report["course_code_source"] = row.get("course_code_source")
+
             elif (row.get("course_name") or row.get("credits") or row.get("score") or row.get("scores")) and ctx.form_spec.get("require_score"):
                 out.append(RuleResult("R4C", "Thiếu mã học phần trong dòng bảng", WARNING, False,
                                       f"{tag}: có thông tin dòng bảng nhưng không đọc được mã học phần -> chuyển cán bộ kiểm tra thủ công (HITL).",

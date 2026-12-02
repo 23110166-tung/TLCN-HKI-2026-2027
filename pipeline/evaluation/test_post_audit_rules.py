@@ -4,6 +4,7 @@ Bộ kiểm thử đơn vị bổ sung cho các luật Hậu kiểm (Post-Audit 
   - [R34]: Thiếu SĐT trên đủ 8/8 biểu mẫu có in ô SĐT (T01, T03, T04, T05, T06, T07, T08, T09) -> WARNING + HITL
   - T02_HOC_2CTDT không in ô SĐT trên tờ đơn -> KHÔNG cảnh báo R34
   - [R4C]: Thiếu điểm hoặc thiếu mã môn trên 2 đơn chuyển điểm (T04, T07) -> WARNING + HITL
+  - [R4D]: Mã học phần suy luận từ Knowledge Base (KB_INFERRED, không có bbox OCR trực tiếp) -> WARNING + HITL; xác nhận OCR/HITL -> VALID
   - T10_BANG_DIEM học kỳ đang học (chưa có điểm) -> vẫn VALID (không phạt R4C)
   - Đồng bộ danh mục Anh văn 4–5 (ENGL430437, ENGL530537) -> VALID (0 cảnh báo R41)
   - Kiểm tra câu chữ HITL: trạng thái VALID không chứa cụm 'tự động tiếp nhận'
@@ -100,6 +101,43 @@ def run_tests():
     cases.append(("T07_ENGL4_5_catalog_sync_VALID", rep_t07_ok["status"] == STATUS_VALID and "R41" not in _failed_ids(rep_t07_ok),
                   f"status={rep_t07_ok['status']} failed={sorted(_failed_ids(rep_t07_ok))}"))
     cases.append(("HITL_wording_no_auto_accept", wording_ok, f"status_text={rep_t07_ok.get('status_text')!r}"))
+
+    # 6. [R4D] Provenance Flag: mã suy luận từ Knowledge Base (KB_INFERRED) -> WARNING + HITL; OCR / HITL_VERIFIED -> VALID
+    base_t01_ents = {"student_name": "Ngô Tuấn Quốc", "student_id": "25141235", "phone": "0985682300", "date": "03/06/2026"}
+    rep_kb = eng.validate({
+        "entities": base_t01_ents,
+        "courses_table": [{"course_code": "NETW330480", "course_code_source": "KB_INFERRED", "course_name": "Mạng máy tính", "credits": "3", "score": "6.5"}],
+        "verification": {"signature_count": 5, "stamp_count": 0},
+    }, form_type="T01_DIEM_I")
+    r4d_msgs = [r["message"] for r in rep_kb.get("rules", []) if r["rule_id"] == "R4D" and not r["passed"]]
+    cases.append((
+        "R4D_KB_INFERRED_triggers_WARNING",
+        rep_kb["status"] == STATUS_WARNING and "R4D" in _failed_ids(rep_kb) and rep_kb["needs_manual_review"]
+        and any("Suy luận từ KB — cần xác nhận mã trên giấy" in m for m in r4d_msgs),
+        f"status={rep_kb['status']} failed={sorted(_failed_ids(rep_kb))}",
+    ))
+
+    rep_ocr = eng.validate({
+        "entities": base_t01_ents,
+        "courses_table": [{"course_code": "NETW330480", "course_code_source": "OCR", "course_name": "Mạng máy tính", "credits": "3", "score": "6.5"}],
+        "verification": {"signature_count": 5, "stamp_count": 0},
+    }, form_type="T01_DIEM_I")
+    cases.append((
+        "R4D_OCR_direct_stays_VALID",
+        rep_ocr["status"] == STATUS_VALID and "R4D" not in _failed_ids(rep_ocr),
+        f"status={rep_ocr['status']} failed={sorted(_failed_ids(rep_ocr))}",
+    ))
+
+    rep_hitl = eng.validate({
+        "entities": base_t01_ents,
+        "courses_table": [{"course_code": "NETW330480", "course_code_source": "HITL_VERIFIED", "course_name": "Mạng máy tính", "credits": "3", "score": "6.5"}],
+        "verification": {"signature_count": 5, "stamp_count": 0},
+    }, form_type="T01_DIEM_I")
+    cases.append((
+        "R4D_HITL_VERIFIED_clears_WARNING",
+        rep_hitl["status"] == STATUS_VALID and "R4D" not in _failed_ids(rep_hitl),
+        f"status={rep_hitl['status']} failed={sorted(_failed_ids(rep_hitl))}",
+    ))
 
     passed = sum(1 for _, ok, _ in cases if ok)
     print("=" * 82)
